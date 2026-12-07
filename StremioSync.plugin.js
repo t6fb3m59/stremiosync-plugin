@@ -2984,6 +2984,8 @@ ${SERVERS_CSS}
         hostEl = host;
         document.documentElement.appendChild(host);
         root = host.attachShadow({ mode: "open" });
+        // Stremio plays at 2x while a mouse button is held anywhere outside its control bar
+        host.addEventListener("mousedown", (e) => e.stopPropagation());
         root.innerHTML = `<style>${CSS}</style><div class="pill" id="pill"><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
         pill = root.getElementById("pill");
         panel = root.getElementById("panel");
@@ -3380,11 +3382,6 @@ ${SERVERS_CSS}
         row.after(wrap);
         row.style.display = "none";
     }
-    function whereField() {
-        if (!settings.servers.length) return whereNote();
-        const opts = [["", "Public Nostr relays"]].concat(settings.servers.map((x) => [x.addr, x.addr]));
-        return `<label>Where</label><select id="where">${opts.map(([v, l]) => `<option value="${esc(v)}"${(settings.server || "") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>${whereNote()}`;
-    }
 
     // --- panel views
     const header = (title) => `<div class="hd"><h3>${title}</h3>`
@@ -3430,16 +3427,14 @@ ${SERVERS_CSS}
                 <button class="linkbtn" data-a="showcode">Have a room code instead?</button>
                 <div id="codeRow"${S.codeOpen ? "" : " hidden"}>
                   <input id="code" maxlength="24" value="${settings.hideCode ? "" : esc(settings.lastCode)}"${settings.hideCode ? ' class="masked"' : ""} placeholder="${settings.server ? "e.g. P6VDY6" : "e.g. ABCD-EFGH-JKMN-PQRS"}" spellcheck="false" style="margin-top:8px;text-transform:uppercase;letter-spacing:2px;font-weight:700">
-                  ${whereField()}
+                  ${whereNote()}
                   <button class="btn ghost" data-a="join">Join with code</button>
                 </div>` : `
                 <label>Who controls playback</label><select id="mode"><option value="shared">Everyone</option><option value="host">Only me (host)</option></select>
-                ${whereField()}
+                ${whereNote()}
                 <button class="btn" data-a="create">Create room</button>`}
               <div id="passRow"${S.needPass ? "" : " hidden"}><label id="passLabel">${S.needPass ? "Password for " + esc(S.needPass.label) : "Server password"}</label><input id="spass" type="password" autocomplete="new-password" spellcheck="false" placeholder="${S.needPass && S.needPass.had ? "Saved password was refused" : "Asked once, saved for this server"}"></div>
               <div id="err"></div>`;
-            const where = root.getElementById("where");
-            if (where) where.addEventListener("change", () => useServer(where.value));
             const sel = root.getElementById("mode");
             if (sel) { sel.value = settings.createMode; sel.addEventListener("change", () => { settings.createMode = sel.value; save(); }); }
             // clearing the name goes back to your Stremio profile's
