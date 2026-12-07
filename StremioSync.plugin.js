@@ -1052,7 +1052,7 @@
                 if (!welcomed && hello && now - lastHello >= T.hello) sayHello();
                 if (hubPub === null) {
                     if (sess.snap && now - joinStart > T.resume) { becomeHost((Number(sess.snap.epoch) || 0) + 1, sess.snap, true); return; }
-                    if (!welcomed && now - joinStart > T.join) fatal("Couldn't find room " + showCode(keys.code) + ". Check the code, and that whoever created the room still has Stremio open.");
+                    if (!welcomed && now - joinStart > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
                     return;
                 }
                 // host went quiet: next in line takes over (not while we're rate-limited ourselves)
@@ -1422,7 +1422,7 @@
             case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
             case "error":
                 if (m.code === "password" && S.session && !S.session.nostr) needPassword(S.session, sentProof);
-                else if (m.code === "noroom" && S.session && !S.session.nostr) fail("No room with code " + Nostr.showCode(S.session.code) + " on " + S.session.label + ". Check the code, or ask for the invite again.");
+                else if (m.code === "noroom" && S.session && !S.session.nostr) fail("No room with " + (settings.hideCode ? "that code" : "code " + Nostr.showCode(S.session.code)) + " on " + S.session.label + ". Check the code, or ask for the invite again.");
                 else if (m.code === "taken") fail("Couldn't create the room. Try again.");
                 else if (m.code === "noroom" || m.code === "full" || m.code === "version" || m.code === "password" || m.code === "busy") fail(m.msg); // busy: reconnecting would only add to it
                 else toast(m.msg || "Error", true);
@@ -2990,6 +2990,7 @@ select option{background:var(--ss-modal)}
 .invite-acts{display:flex;gap:10px}.invite-acts .btn.danger{flex:0 0 auto;width:auto;padding:0 20px}
 .code-line{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;font-size:12px;color:var(--ss-faint)}
 .code-line .code{font-family:ui-monospace,Consolas,monospace;color:var(--ss-dim);letter-spacing:1px;user-select:text}
+.code-line .code.hid{display:inline-block;filter:blur(4px);user-select:none}
 .muted{color:var(--ss-dim);font-size:12.5px}
 .note{color:var(--ss-dim);font-size:12px;margin-top:10px;line-height:1.45}.note b{color:var(--ss-fg);font-weight:600}
 .ic{width:1.15em;height:1.15em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -3283,6 +3284,9 @@ ${SERVERS_CSS}
     }
 
     let copied = { text: null, until: 0 };
+    // Hide the room code blurs this made-up code, so unblurring a screenshot reveals nothing
+    let decoy = "";
+    const decoyCode = () => decoy || (decoy = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[b % 31]).join("").replace(/(.{4})(?=.)/g, "$1-"));
     const copyLabel = (text, label) => copied.text === text && Date.now() < copied.until ? "Copied" : label;
     function copy(text) {
         const done = () => { copied = { text, until: Date.now() + 1500 }; render(); setTimeout(render, 1600); };
@@ -3685,7 +3689,7 @@ ${SERVERS_CSS}
         if (v === "prefs") { const w = whereText(); panel.querySelectorAll(".where").forEach((el) => { if (el.innerHTML !== w) el.innerHTML = w; }); return; }
         if (v === "busy") {
             const s = S.session || {};
-            root.getElementById("busyText").textContent = (s.code ? "Joining room " + Nostr.showCode(s.code) : "Creating a room") + "…";
+            root.getElementById("busyText").textContent = (s.code ? (settings.hideCode ? "Joining the room" : "Joining room " + Nostr.showCode(s.code)) : "Creating a room") + "…";
             const rb = s.nostr ? relayNow(s) : null;
             root.getElementById("busySub").textContent = s.nostr ? "via " + (rb.primary ? rb.kind + " " + rb.primary : s.label) : "on " + (s.label || "");
             return;
@@ -3749,7 +3753,7 @@ ${SERVERS_CSS}
         const invite = makeInvite(sess, code);
         setHTML(root.getElementById("share"), `<div class="card invite">
             <div class="invite-acts"><button class="btn" data-copy="${esc(invite)}">${copyLabel(invite, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
-            <div class="code-line"><span>Room code</span><span class="code">${settings.hideCode ? "••••-••••-••••-••••" : esc(Nostr.showCode(code))}</span></div></div>`);
+            <div class="code-line"><span>Room code</span>${settings.hideCode ? `<span class="code hid" role="img" aria-label="Room code hidden" title="Hidden. Copy invite still works."><span aria-hidden="true">${decoyCode()}</span></span>` : `<span class="code">${esc(Nostr.showCode(code))}</span>`}</div></div>`);
 
         const mode = (S.room && S.room.mode) || "shared";
         const seg = (attr, value, opts) => `<div class="seg rule-seg">${opts.map(([k, l]) => `<button data-${attr}="${k}" class="${value === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
