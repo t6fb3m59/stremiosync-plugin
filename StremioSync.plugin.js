@@ -1213,6 +1213,7 @@
         leave(true);
         S.session = sess;
         S.sessionAt = Date.now();
+        followOnWelcome = true;
         S.conn = "connecting"; S.connMsg = "";
         retries = 0;
         connect();
@@ -1400,7 +1401,8 @@
                 // remember servers joined by invite
                 if (S.session && !S.session.nostr) { const own = serverURL(S.session.label); addServer(!own.err && own.url === S.session.url ? S.session.label : S.session.url); redrawServers(); }
                 save();
-                followPending = true;
+                // only on joining: a reconnect or a new Nostr host doesn't pull you off what you're watching
+                if (followOnWelcome) { followOnWelcome = false; followPending = true; }
                 render();
                 break;
             case "room": takeRoom(m); break;
@@ -2081,7 +2083,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     let positionedSeq = null, rdySent = null, lastPicking = false;
     let curKey = "", sentKey = null, warnedKey = null, lastStatus = 0;
     const hooked = new WeakSet();
-    let followPending = false;
+    let followPending = false, followOnWelcome = false;
     let visit = { key: null, since: 0, joined: false, settled: false };
     let pending = { paused: null, pausedAt: 0, pos: null, posAt: 0 };
 
@@ -3375,7 +3377,7 @@ ${SERVERS_CSS}
         { key: "server", type: "input", label: "Server", def: "",
             description: "Where new rooms go. Leave empty to meet through public Nostr relays: end-to-end encrypted, nothing to set up. Or enter your own StremioSync server (e.g. watch.example.org) or your own Nostr relays (e.g. wss://relay.example.com, several separated by commas); the plugin checks which it is. Invites always open their room wherever it is. (Normally this page shows a Servers list here instead, with a password for each server.)" },
         { key: "autoFollow", type: "toggle", label: "Open what the host plays", def: true,
-            description: "When the host starts a title or the next episode, open it here too." },
+            description: "When you join a room, and when the host starts a title or the next episode, open it here too." },
         { key: "autoSource", type: "toggle", label: "Play the host's file automatically", def: true,
             description: "On the title you open from the room, play the first of your own sources that has the same file as the host's. Turn off to pick yourself: sources with the host's file are marked." },
         { key: "leaveOnClose", type: "toggle", label: "Leave the room when Stremio closes", def: true,
