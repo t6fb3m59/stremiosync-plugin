@@ -713,6 +713,7 @@
                 media: { key: snap.media && typeof snap.media.key === "string" ? snap.media.key : "", title: snap.media && typeof snap.media.title === "string" ? snap.media.title : "", src: cleanSrc(snap.media && snap.media.src) },
                 state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0 },
             };
+            R.movedSeq = R.state.seq; // the last skip or new title: statuses from before it are stale for "loaded here"
             let order = 0, dirty = false, lastRoom = 0, lastBeat = 0, rv = 0, lastView = null;
             // a scheduled start stays put until its time
             const expected = (s, now) => s.paused || now <= s.at ? s.pos : s.pos + (now - s.at) / 1000 * (s.rate > 0 ? s.rate : 1);
@@ -795,8 +796,8 @@
                 if (R.state.paused || !(R.wait || R.members.size <= 1 || (old.paused && !fresh))) return false;
                 const pos = clampPos(expected(R.state, now));
                 const sameSpot = !fresh && Math.abs(pos - expected(old, now)) < 1;
-                // members already loaded at this spot aren't waited for
-                const loadedHere = (m) => m.readySeq === old.seq || (finite(m.drift) && Math.abs(m.drift) < 1 && !m.buf);
+                // members already loaded at this spot (by a status since the last jump) aren't waited for
+                const loadedHere = (m) => m.readySeq === old.seq || (m.driftSeq >= R.movedSeq && finite(m.drift) && Math.abs(m.drift) < 1 && !m.buf);
                 const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer : m.watching)) && !(sameSpot && loadedHere(m)))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
                 const others = R.members.size > 1;
@@ -851,7 +852,7 @@
                 if (m.t === "hello") {
                     if (m.v !== PROTO_V) { emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
                     if (!mem && R.members.size >= MAX_MEMBERS) { emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
-                    mem = { id: pub, name: cleanName(m.name), order: mem ? mem.order : ++order, lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1,
+                    mem = { id: pub, name: cleanName(m.name), order: mem ? mem.order : ++order, lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
                         avatar: (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined };
                     R.members.set(pub, mem);
                     emit(pub, { t: "welcome", you: pub, room: code, v: PROTO_V, srv: now });
@@ -878,7 +879,8 @@
                         if (validRate(m.rate)) R.state.rate = m.rate;
                         R.state.pos = clampPos(m.pos); R.state.at = m.t === "play" ? now + startLead() : at; R.state.seq++;
                         if (held || prev) dirty = true;
-                        if (m.t === "play") mem.drift = 0; // their last status may predate the skip
+                        if (Math.abs(R.state.pos - expected(old, now)) >= 1) R.movedSeq = R.state.seq;
+                        if (m.t === "play") { mem.drift = 0; mem.driftSeq = R.state.seq; } // their last status may predate the skip
                         if (!(m.t === "play" && held)) beginHold(old, false, now);
                         emit(null, stateMsg(m.t, mem.name, now));
                         break;
@@ -900,6 +902,7 @@
                             R.hold = null; R.excused = [];
                             R.media = { key: mem.key, title: clampStr(m.title, 200), src: cleanSrc(m.src) };
                             R.state = { paused: !!m.paused, pos: clampPos(m.pos), at, rate: 1, seq: R.state.seq + 1 };
+                            R.movedSeq = R.state.seq;
                             for (const x of R.members.values()) { x.watching = watchingNow(x); x.dur = 0; }
                             beginHold(old, true, now);
                             dirty = true;
@@ -919,6 +922,7 @@
                         if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
                         mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.paused = !!m.paused; mem.buf = !!m.buf;
                         mem.drift = m.inPlayer && mem.key && mem.key === R.media.key && finite(m.pos) ? clampPos(m.pos) - expected(R.state, at) : undefined;
+                        mem.driftSeq = R.state.seq;
                         if (watchingNow(mem) && finite(m.dur) && m.dur > 0) mem.dur = clampPos(m.dur);
                         mem.readySeq = watchingNow(mem) && Number.isInteger(m.rdy) ? m.rdy : -1;
                         track(pub, mem, now, mem.readySeq === R.state.seq);
