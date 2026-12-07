@@ -1,0 +1,44 @@
+# Troubleshooting
+
+**"Can't reach … Check the address…"** The plugin never got a connection. In order:
+1. On the server: `curl http://localhost:47801/health` should answer (see the [server's setup guide](https://github.com/t6fb3m59/stremiosync-server/blob/main/docs/server-setup.md)).
+2. Open `https://<address>/` in a normal browser. It should say *StremioSync server … is running*, with no certificate warning. A warning means the plugin will fail too: the TLS in front needs a certificate the browser trusts, for exactly that address.
+3. Make sure your proxy forwards WebSocket upgrades to `/ws` and doesn't close idle connections quickly.
+4. Some routers can't reach their own public address from inside ("NAT loopback"); test from a phone on mobile data.
+
+**"Stremio only allows encrypted connections…"** You entered `ws://` or `http://`. Use the bare public IP or domain (e.g. `203.0.113.7`), or `wss://…`.
+
+**"… needs a password" / "Wrong password for …" / "No room with code …"** Enter the server's password in the field the room menu shows (or under Servers in the plugin's settings); it's saved for that server only. "Wrong password" means the saved one no longer matches: type the current one. Passwords are case-sensitive. Codes aren't case-sensitive. Rooms close 10 minutes after everyone leaves, and when the server restarts.
+
+**The pill doesn't appear.** In Stremio Enhanced → Settings → Plugins, make sure StremioSync is switched on, then restart Stremio.
+
+**Toasts appear but someone's player doesn't follow.** Their plugin can't control their player. Check `StremioSyncDebug().player` on their side:
+- `none` while watching: an unsupported setup. External players (VLC, mpv) can't be synced; switch to the built-in player or the built-in mpv, then reopen the stream. See [Supported players](../README.md#supported-players).
+- `mpv-shell` / `mpv-bridge` / `html5` with `sameMedia: false`: they're on a different title. Click **Open host's title** and play it.
+
+**Someone keeps drifting.** Their stream is probably buffering (⏳ in the list). Pick a lower-quality or cached stream. To close a gap now, click the gap number left of the room button to jump to the room, or hold it to catch up with speed while you hold it.
+
+**Friend is on "other title".** They're on another title or episode. Click **Open host's title** and pick any stream, or open the same episode by hand. Sync starts as soon as the title and episode match; which add-on or quality each person uses doesn't matter.
+
+## Rate limits on Nostr
+
+Public Nostr relays limit how often anyone may send. A VPN (whose exit address many strangers share) and big rooms make hitting those limits much more likely. When it happens, play, pause and seeks arrive late or not at all, the waiting card stays up longer than it should, members show as away, or another member takes over hosting.
+
+**Checking for it.** Start Stremio Enhanced with `--devtools`, open the Console and type `StremioSync` in its filter box. Lines like these mean a relay is refusing you:
+
+```
+[StremioSync] relay wss://nos.lol asks us to send less often: skipping it for 4 s (rate-limited: …)
+[StremioSync] a room message couldn't be delivered: the relays kept refusing it for 20 s
+```
+
+The first is normal now and then: the plugin skips that relay for a moment (2 s, doubling up to a minute while it keeps refusing) and carries on through the others. The second means a room change was lost. For numbers, run `StremioSyncDebug().traffic` in the Console:
+- `relays`: per relay, the last minute's `sent`, `accepted` and `refused` events, and `benchedFor` (seconds it's still skipped). A healthy relay accepts nearly everything.
+- `resends`: room changes `waiting` for a relay to take them now, how many were `resent` since you joined, how many were `lost` (every relay refused them), and how many are `unconfirmed` (a relay never answered, so they may well have arrived).
+- `sentLastMinute`: what you sent, by kind. Around 30 status messages a minute is normal; the host also sends about 30 heartbeats.
+
+**Fixing it.** It's usually the network, not the plugin. If a relay refuses a fresh connection right away, its limit is on your address.
+1. On a VPN: switch to another exit, or leave Stremio out of the VPN (split tunnelling).
+2. Use relays that don't limit you, or your own (the plugin's **Server** setting takes `wss://` relays, comma-separated).
+3. For big rooms or a VPN you can't change: use a [StremioSync server](https://github.com/t6fb3m59/stremiosync-server), which has no rate limits.
+
+**Collecting details for a bug report.** In Stremio Enhanced, open dev tools (start it with `--devtools`) and run `StremioSyncDebug()` in the console. Include its output, and for server rooms the server's logs (`docker compose logs stremiosync` / `kubectl logs`; they contain no names or addresses).

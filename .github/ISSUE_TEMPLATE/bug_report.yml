@@ -1,0 +1,47 @@
+name: Bug report
+description: Something doesn't sync, connect or behave as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security issue? File it here too, with "Security:" at the start of the title. Leave out room codes, invites and server passwords. See [SECURITY.md](../blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: player
+    attributes:
+      label: Player
+      options:
+        - Built-in (HTML5)
+        - Built-in mpv
+        - Not player related
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Plugin version, Stremio Enhanced version, OS, and the server version if you use one (`curl https://your-server/health`).
+    validations:
+      required: true
+  - type: dropdown
+    id: room
+    attributes:
+      label: Room type
+      options:
+        - Public Nostr relays
+        - My own Nostr relays
+        - StremioSync server
+        - Not room related
+  - type: textarea
+    id: debug
+    attributes:
+      label: Debug output
+      description: Run `StremioSyncDebug()` in Stremio Enhanced's dev tools console and paste the result (remove stream URLs if they're private).
+      render: json

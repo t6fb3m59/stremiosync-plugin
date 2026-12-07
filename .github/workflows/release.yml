@@ -1,0 +1,28 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Plugin, versioned by the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          sed "s/^ \* @version .*/ * @version $version/" StremioSync.plugin.js > dist/StremioSync.plugin.js
+          node --check dist/StremioSync.plugin.js
+          cd dist && sha256sum * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

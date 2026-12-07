@@ -1,0 +1,96 @@
+# Protocol (v1)
+
+This is the wire protocol of StremioSync rooms, version 1. It is implemented by the plugin (this repository), and by the [StremioSync server](https://github.com/t6fb3m59/stremiosync-server) (`src/hub/`); changes go into both, with the version bumped.
+
+Transport: WebSocket at `/ws` on the server (`wss://` through a TLS proxy). Text frames, one JSON object each, at most 64 KiB. Browser connections are accepted only from Stremio's origins (`STREMIOSYNC_ORIGINS` adds more). Messages are typed: unknown fields are ignored, missing ones take their defaults, a field of the wrong type drops the message, and an unknown `t` is ignored. A connection may send a burst of 60 messages, then 20 a second; one that sends faster is closed (the plugin sends about one a second). At most 256 connections may be waiting to send their `hello` at once; more are closed.
+
+All times are **milliseconds**, fractional values accepted. Room times (`at`, `srv`, `r`, `s`) are on the server's clock: a monotonic clock anchored to its system time at start. Clients keep their own times on a monotonic clock and convert with the offset their clock checks give (see Timekeeping).
+
+## Client → server
+
+| `t` | Fields | Notes |
+|---|---|---|
+| `hello` | `v` (1; anything else is refused with `error` `version`), `name, avatar?, id, passKey, room` **or** `create: true, mode, pauseWhen?, wait?, maxDiff?` | First message, within 8 s. `id`: a secret 8–64 char string; a reconnect with the same `id` takes back the slot. The plugin sends a different one for every server and room (see Identity), so a server can't link someone's rooms. Member ids in `welcome.you`, `room` and `promote` are public ids derived from it. `passKey`: the server password's key, never the password itself: lowercase hex SHA-256 of `stremiosync-server-password:` followed by the password (UTF-8); for `pw` that's `c75824a8ea2591cb1b6a89defa47908b65a03e72546f50503f108ad060832655`. The server derives the same from its own password and compares in constant time; anything else, including the password itself, is refused with `error` `password`. Empty when no password is known for that server. `mode`: `"shared"` or `"host"`. `avatar`: which of Stremio's own profile pictures the member's Stremio shows: `0`–`11` (built-in avatar `https://www.stremio.com/images/avatars/avatar-N.png`), `"default"` (signed in without a picture) or `"anonymous"` (signed out); anything else is ignored, and picture URLs are never accepted. |
+| `ping` | `c` | A clock check, answered at once with `pong`. Sent in bursts (8, 150 ms apart) on connecting, reconnecting, waking from sleep and on a new Nostr host; statuses carry the steady ones. |
+| `status` | `key, inPlayer, paused, buf, pos, at, dur, rdy?, pick?, c?, d?` | Every second (every 2 s in Nostr rooms), and at once when the player has loaded a held position. It is also the heartbeat: a member silent for 3 s is offline. `pos` at `at`, as precisely as the player can tell. `buf`: loading (playing or paused). `dur`: the title's length in seconds (0 = unknown), so finishing it isn't counted as dropping out. `rdy`: the `seq` of the room state the player is loaded and in place for. `pick: true`: on the room's title page, picking a source. `c`: a clock check (answered with `pong`). `d`: how long the room's messages take to reach this member (ms: half the best round trip plus twice the jitter), used to schedule starts. |
+| `play` / `pause` / `seek` | `pos` (s), `at`, `rate` | Needs control permission, otherwise `denied` plus `state` (`revert`). A `play` is scheduled (see Scheduled starts): its `at` is set by the server. |
+| `rate` | `pos, at, rate` | Needs control permission. The room's speed (0.25–4): playing, the room goes on from where it was when it was set, at the new speed. |
+| `media` | `key, title, src?, pos, paused, at` | From the host: sets the room media and resets the state. From others: reports what they're on. `key`: `<type>/<id>/<videoId>` as in Stremio's address, or `stream:<fingerprint>` for a stream with no catalogue entry; `""` = left the player. Never a stream or add-on address (with debrid, those carry the member's API key). `src` (host): up to 4 fingerprints of the file it plays (see below); a later `media` with the same `key` updates them. |
+| `mode` | `mode` | Host only |
+| `pauseWhen` | `pauseWhen`: `"off"`, `"host"` or `"anyone"` | Host only. Whose dropping out pauses the room (default `anyone`). Someone drops out when, after watching the room's title, they leave it, disconnect, or go silent for 3 s (6 s in Nostr rooms). People who never watched don't count, and neither does leaving in the last 10 s of the title. The room pauses at the position it had when that person was last heard from, unless someone changed playback since. |
+| `wait` | `wait`: `true` / `false` | Host only. Room rule "wait for everyone to load" (default off), see below |
+| `maxDiff` | `maxDiff`: seconds, `0` = off (at most 300) | Host only. Room rule "max time difference", see below |
+| `go` | none | Needs control permission. Ends a hold: plays now, without whoever is still loading |
+| `promote` | `id` | Host only |
+| `profile` | `avatar, name?` | Your Stremio picture or profile name changed; the `room` view updates |
+| `resync` | none | → `state` (`sync`) with the whole room view in it |
+| `bye` | none | Leaving on purpose: the slot goes at once (a host's crown moves at once too), instead of being kept for a reconnect |
+
+`at` may be left out: the server then uses the moment it receives the message. The plugin leaves it out until its clock has been checked.
+
+### Waiting for everyone to load (`wait`)
+
+With the rule on, or with just one member in the room (who is then waited for alone, so their own loading never leaves them behind), whenever the room is told to play somewhere its players may not have loaded yet, it *holds*: the state is paused at that position with `hold: true`, and `room.waiting` lists who it waits for. That happens on a new title (everyone in a player: they follow the host there), a skip while playing or held (everyone watching), a play where someone isn't there yet, and someone opening the title mid-play. A play where the room already was doesn't wait for anyone whose last status shows them at that spot (within a second, not loading), nor for whoever pressed play. Members picking a source on the title's page (`pick`) are waited for too. A new title's wait lasts at least 4 s when others are in the room, so those following the host get to report in. Each member's player reports `rdy` = the hold's `seq` once it has loaded there; when nobody is left, or after 15 s (5 minutes while someone is still picking), the room plays from the held position (`resume`, a scheduled start). A `pause` ends the hold, a `seek` moves it, a `play` or `go` starts it.
+
+### Max time difference (`maxDiff`)
+
+With more than one member in the room (alone it never waits), when a status shows someone watching more than `maxDiff` seconds behind the room (statuses taken less than 1.5 s after the room's last change aren't judged), the room holds where it is with `catchup: true`, waiting for everyone that far behind. They keep playing (faster) up to the held `pos`, stop there and report `rdy`; when nobody is left, everyone plays on from `pos` (`resume`). There's no time limit. `go` or `play` during it goes on without them: they're `excused` (not waited for again) until a status shows them back within `maxDiff`, or a `pause`, `seek` or new title re-aligns everyone.
+
+### The host's file (`src`)
+
+Each fingerprint is the first 8 bytes, as hex, of HMAC-SHA256 with the key `stremiosync/source/v1|<ROOM CODE>` (code in capitals) over one signal of the stream, taken from the stream Stremio encodes in the player address:
+
+- `torrent|<infohash, lowercase>|<media key>`: a torrent stream's `infoHash`, or each 40-hex segment (at most two) of a `url`'s path, where debrid add-ons put the torrent's hash;
+- `hash|<behaviorHints.videoHash, lowercase>`;
+- `file|<behaviorHints.filename, lowercase>|<behaviorHints.videoSize>`.
+
+Members compute the same for the sources on the title's page and look for any shared fingerprint. Links, add-on addresses and the signals themselves never leave the plugin.
+
+## Server → client
+
+| `t` | Fields |
+|---|---|
+| `welcome` | `you, room` (code), `v, srv` |
+| `state` | `state {paused, pos, at, rate, seq, hold?, catchup?}, action, by, srv, waiting?, room?`. `action`: `sync`, `revert`, `play`, `pause`, `seek`, `rate`, `media`, `away` (`by` dropped out and `pauseWhen` paused the room), `wait` (`by` opened the title mid-play; the room holds for them), `catchup` (`by` fell further behind than `maxDiff`) or `resume` (a hold ended). `waiting`: who a hold waits for. `room`: the room view, when it changed at the same moment (a `sync` always has it) |
+| `room` | `rv, code, mode, pauseWhen, wait, maxDiff, excused [ids], waiting [ids], hostId, media {key, title, src}, members [{id, name, host, inPlayer, pick, paused, buf, same, drift?, avatar?}]`. Sent only when something in it changed; `rv` numbers the versions. `drift` is rounded as the panel shows it: under 0.15 s is `0`, otherwise tenths |
+| `pong` | `c, r, s`: `c` as sent, `r` when the server received it, `s` when it sent the answer |
+| `denied` | `msg` |
+| `error` | `code` (`password`, `noroom`, `full`, `version`, `busy`), `msg`; the connection then closes. `version`: the `hello` had another protocol `v` (plugin and server are from different releases). `busy`: too many wrong passwords were tried on the server lately, so password checks pause for everyone for a while (the server never reads client addresses, so the limit can't be per client); try again later |
+
+## Presence
+
+A member who sends nothing for 3 s is offline: if watching, they drop out (see `pauseWhen`), and their connection is closed. A connection that closes keeps its slot for 3 s after the member was last heard from, so a quick reconnect takes it back unnoticed; then the slot goes. A host's crown moves to the longest-present member 20 s after the host is gone (at once after `bye`). Clients reconnect when nothing has come from the server for 3 s (it answers every status), on network changes, and after a closed connection: once at once, then backing off (1, 2, 4 … 10 s, ±20 %). An empty room closes after 10 minutes.
+
+## Timekeeping
+
+- **Clock checks** are NTP exchanges: the client's send time `c`, the room's receive and send times `r` and `s`, and the client's receive time. Offset = ((r − c) + (s − t3)) / 2, delay = (t3 − c) − (s − r): time the room held an answer is taken out exactly.
+- The plugin keeps the last 64 checks, trusts only those whose delay is near the smallest seen (NTP's selection, judged against the measured jitter), fits a line through them over 20 s or more to follow clock drift, and moves its offset at most 5 ms per second (stepping only when it is more than 50 ms off).
+- `c` is the plugin's monotonic time plus a random shift, new for every connection and clock reset; the answer carries it back and the shift is taken off locally. So `c` says nothing about the member's system clock.
+- **Scheduled starts:** a `play` (and a hold's `resume`) is set to start at `at` = now + the slowest watching member's `d` + 30 ms, at most 300 ms ahead (at once with fewer than two watching). Until then the state stays at `pos`. Every player, the one who pressed play included, waits paused at `pos` and starts at that moment on its own clock. Gaps left afterwards within the player's catch-up setting (1 s by default) are left alone (no speed change); beyond it, speed catch-up.
+
+## Identity
+
+The `id` in `hello` is per server and room: HMAC-SHA256, keyed with a secret seed that never leaves the plugin, over `stremiosync/server-slot/v1|<server URL, lowercase, no trailing slash>|<ROOM CODE>`, first 16 bytes as hex. Creating a room (its code isn't known yet), it is random, and kept for the session's reconnects. Either way, the same person's rooms can't be linked by it.
+
+## Invites
+
+An invite is `ss1.` followed by base64url of JSON: `{"s": "<server wss:// URL>", "c": "<room code>"}` for a server room, or `{"c": "<16-char room code>", "r": ["<relay wss:// URL>", …]}` for a Nostr room. It carries no server password. The plugin finds it anywhere in pasted text (regex `ss1\.[A-Za-z0-9_-]+`).
+
+## HTTP
+
+`GET /` → a one-line status text. `GET /health` → `{"app":"stremiosync","version":…,"rooms":N}`.
+
+## Nostr rooms
+
+The same messages as above, carried over Nostr instead of a WebSocket to a server. The host's plugin acts as the server, with its own monotonic clock as the room's clock.
+
+- **Event:** kind `20690`, tags `[["t", <topic>]]`, `content` = `base64(iv) + "." + base64(AES-256-GCM ciphertext)` of a JSON envelope. Subscribe with `{"kinds":[20690], "#t":[<topic>]}`.
+- **Keys:** from the room code (ASCII, no dashes) with HKDF-SHA256, salt `stremiosync/nostr/v1`: info `encryption` → the AES key, info `topic` → 16 bytes, hex = the topic. Member signing key: HKDF over a private 32-byte seed, info `member:<topic>`.
+- **Envelope:** `{"k":"c","m":<client message>}` from members to the host; `{"k":"h","e":<epoch>,"to":<pubkey>?,"m":<server message>}` from the host (`to` = only for that member).
+- **Identity:** a member's id (in `welcome.you`, `room.members[].id`, `hostId`, `promote`) is their Nostr public key for that room. `hello` has no `id` or `passKey`.
+- **Statuses** go every 2 s; a member silent for 6 s is offline, and gone after 12 s.
+- **No `pong`:** clock checks (`ping`, a status's `c`) are answered in the host's next beat.
+- **`beat {seq, rv, room?, clk?, s}`**, every 2 s, always: the room state's `seq` and view version `rv` (so a missed message is noticed), `room`: the view's changes caused by statuses since the last beat (a delta; changes from something someone did go out at once as their own `room` or with a `state`), and `clk {<member id>: [[c, r], …]}`, the answers to each member's clock checks since the last beat (at most 8 each), sent at `s`.
+- **Room views are deltas:** after the first, a `room` message has `delta: 1`, its `rv`, the fields that changed, `members` = only the entries that changed, `gone` = ids that left, and `order` = the member ids in order when that changed. A `sync` (on `hello` or `resync`) has the whole view. A member missing a version waits up to 2 s for it (relays don't keep order), then sends `resync`, and again every 3 s until it arrives; a beat whose `rv` is ahead of theirs starts the same wait.
+- **Other host-only messages:** `rejoin` (the host doesn't know you: send `hello` again); `handoff` (you are the host now: take over with epoch + 1).
+- **Hosts:** a host heard from by nobody for 6 s is replaced by the longest-present member, then the next one 2 s later, and so on. Accept host messages from the highest epoch; at equal epochs the lower pubkey wins.

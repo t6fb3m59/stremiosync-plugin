@@ -1,0 +1,13 @@
+# release output
+dist/
+
+# tools a contributor may install
+node_modules/
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db

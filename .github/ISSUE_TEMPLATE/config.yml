@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/t6fb3m59/stremiosync-plugin/blob/main/docs/troubleshooting.md
+    about: Common connection and sync problems, and how to fix them.
+  - name: Server problems
+    url: https://github.com/t6fb3m59/stremiosync-server/issues
+    about: Running the StremioSync server (Docker, Helm, TLS in front of it) belongs in the server's repository.

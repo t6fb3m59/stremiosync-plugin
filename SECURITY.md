@@ -1,0 +1,21 @@
+# Security
+
+## Reporting
+
+Report security issues as normal [GitHub issues](../../issues) on this repository (the bug report form, with "Security:" at the start of the title). Please include what you found, how to reproduce it, and the plugin version. Don't include anyone's room codes, invites or server passwords. Issues with the StremioSync server go to the [server repository](https://github.com/t6fb3m59/stremiosync-server/issues).
+
+## What the plugin shares
+
+- **Never stream links or add-on addresses.** With a debrid service, a stream link or a configured add-on's address contains the account's API key. The room only learns which title and episode is playing (`type/id/videoId`), its name, and keyed fingerprints of the host's file; everyone plays with their own add-ons.
+- **Your name and picture:** the name you type, or your Stremio profile's name copied from Stremio's profile menu (never your account's email), and which of Stremio's own profile pictures you show (a number, never a picture address).
+- **No identity across rooms or servers.** The ID sent to a server is different for every server and room (derived from the server's address and the room's code with a secret that never leaves the plugin; random when creating a room). On Nostr, each room gets its own signing key.
+- **No system clock fingerprint.** Clock checks are sent shifted by a random amount that changes with every connection, and times are left out until the clock is in step with the room's.
+- **Server passwords** are kept and sent only as a key derived from the password (SHA-256 with a StremioSync-specific prefix), one per server, and only to that server: never in invites, logs, `StremioSyncDebug()`, the reconnect note or Stremio Enhanced's settings file (which is plain text next to the plugin). Password fields are masked and never filled back in.
+
+## Threat model, in short
+
+- **Nostr rooms:** the room code is the encryption key (AES-256-GCM via HKDF-SHA256), so whoever has the code or an invite can join and read the room. Relays only see ciphertext, a random topic, per-room keys, event times and IP addresses. The host's plugin runs the room, so the other members see the host's room clock, and a malicious member could disrupt playback.
+- **Server rooms:** encrypted in transit up to the server operator's TLS front, not end to end; the server sees names and titles in the clear, so its operator must be trusted. The server's own privacy model is in its [SECURITY.md](https://github.com/t6fb3m59/stremiosync-server/blob/main/SECURITY.md).
+- The plugin refuses unencrypted connections to anything but localhost.
+- Source fingerprints are HMAC-SHA256 keyed with the room code over the torrent hash, OpenSubtitles hash, or filename and size (64 bits). Someone with the room code can check a guess of which torrent the host plays (including a server's operator); nobody else can.
+- A member's server `id` is a secret: other members only ever see a hash of it, so they can't take over someone's slot or crown.
