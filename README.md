@@ -64,7 +64,7 @@ Where new rooms go is set under **Servers** in the plugin's settings: public Nos
 | Who runs the room | The host's Stremio (handed over if they leave) | The server |
 | Room codes | 16 characters (the code is the key) | 16 characters (the code is the secret), plus an optional password |
 | Depends on | Third-party relays, unless you run your own | Only your server |
-| Rate limits | Public relays limit how often anyone may send | None |
+| Rate limits | Up to each relay's hoster: public relays usually limit how often anyone may send | Up to the server's hoster |
 
 **Rate limits on Nostr.** Public relays cap how many events anyone may send, usually per IP address. StremioSync stays well under those caps, but a VPN exit is shared with many strangers and big rooms add up, so you can still hit them. The plugin pauses a relay that refuses you and resends what matters through the others; if every relay refuses you for long, the room can fall behind. Another VPN exit, your own relays or a StremioSync server avoid it. See [Troubleshooting](docs/troubleshooting.md#rate-limits-on-nostr).
 
