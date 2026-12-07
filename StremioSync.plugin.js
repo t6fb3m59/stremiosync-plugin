@@ -370,6 +370,8 @@
         delete settings.passwords[url];
         delete settings.passKeys[url];
         save();
+        const picked = serverURL(settings.server || "");
+        if (settings.server && !picked.err && picked.url === url) useServer("");
         return quiet ? Promise.resolve() : retestServer(url, false, "needs");
     }
     const settingsPlace = () => (seAPI && !prefsInPanel ? "Settings → Plugins → StremioSync → Servers" : "⚙ Settings → Servers");
