@@ -1920,8 +1920,12 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     // from here, falling behind is caught up rather than seeked
     const startApplied = (d) => { if (d && d.controlled && S.rs) positionedSeq = S.rs.seq; };
     function adoptController(obj, fn) {
+        // the next episode reuses the controller, already wrapped: keep its wrapper
+        if (fn && fn.__stremiosyncOrig) { ctl = obj; ctlDispatch = fn.__stremiosyncOrig; return; }
         ctl = obj; ctlDispatch = fn;
-        Object.defineProperty(obj, "dispatch", { configurable: true, writable: true, enumerable: true, value: function (action, options) { return gateCommand(this, action, options); } });
+        const wrapped = function (action, options) { return gateCommand(this, action, options, fn); };
+        wrapped.__stremiosyncOrig = fn;
+        Object.defineProperty(obj, "dispatch", { configurable: true, writable: true, enumerable: true, value: wrapped });
         note("Stremio's player controller found: its commands go through the room's rules in a room");
     }
     const isController = (obj, fn) => !!obj && typeof obj.on === "function" && typeof fn === "function" && /setProp/.test(String(fn)) && /commandName|command/.test(String(fn));
@@ -1972,8 +1976,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         return true;
     }
     const roomGate = () => inRoom() && !!S.rs && sameMedia();
-    function gateCommand(self, action, options) {
-        const pass = (a) => { inStremioCommand = true; try { return ctlDispatch.call(self, a, options); } finally { inStremioCommand = false; } };
+    function gateCommand(self, action, options, orig) {
+        const pass = (a) => { inStremioCommand = true; try { return orig.call(self, a, options); } finally { inStremioCommand = false; } };
         if (ourCommand || !action || typeof action !== "object") return pass(action);
         try {
             if (action.type === "command" && action.commandName === "load") { loadedAt = Date.now(); return pass(startCommand(action)); }
