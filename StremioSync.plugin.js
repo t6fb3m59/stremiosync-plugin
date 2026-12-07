@@ -790,8 +790,9 @@
                 checkHold(now);
             }
             // "wait for everyone": hold until all players have loaded (alone: always, for your own player)
+            // a play from a pause always waits for whoever is still loading the spot
             function beginHold(old, fresh, now) {
-                if (R.state.paused || !(R.wait || R.members.size <= 1)) return false;
+                if (R.state.paused || !(R.wait || R.members.size <= 1 || (old.paused && !fresh))) return false;
                 const pos = clampPos(expected(R.state, now));
                 const sameSpot = !fresh && Math.abs(pos - expected(old, now)) < 1;
                 // members already loaded at this spot aren't waited for
@@ -3375,7 +3376,7 @@ ${SERVERS_CSS}
             options: [{ label: "Anyone", value: "anyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
             description: "For rooms you host: pause everyone when someone who was watching leaves the video, closes Stremio, crashes or loses their connection. People who haven't started watching yet don't count. Applies to your room right away." },
         { key: "waitAll", type: "toggle", label: "Wait for everyone to load", def: false,
-            description: "For rooms you host: when the room starts a title, jumps, or someone opens the title, it waits paused until everyone's player has loaded that point, then starts for everyone at once. Anyone still loading after 15 s is left to catch up. Applies to your room right away." },
+            description: "For rooms you host: when the room starts a title, jumps, or someone opens the title, it waits paused until everyone's player has loaded that point, then starts for everyone at once. Anyone still loading after 15 s is left to catch up. Even with this off, pressing play after a skip while paused waits for anyone still loading there. Applies to your room right away." },
         { key: "maxDiff", type: "select", label: "Max time difference", def: "5",
             options: [{ label: "Off", value: "0" }, { label: "2 seconds", value: "2" }, { label: "5 seconds", value: "5" }, { label: "10 seconds", value: "10" }, { label: "30 seconds", value: "30" }],
             description: "For rooms you host: when someone falls further behind than this, everyone else pauses where they are while that person catches up (playing a little faster), then all continue together. Small gaps are caught up without pausing. Start now or play goes on without them until they're back within it. Applies to your room right away." },
