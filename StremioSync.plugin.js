@@ -1,8 +1,8 @@
 /**
  * @name StremioSync
  * @description Watch Stremio together: create or join a room through public Nostr relays (end-to-end encrypted, nothing to set up) or on your own StremioSync server.
- * @updateUrl none
- * @version 1.0.0
+ * @updateUrl https://github.com/t6fb3m59/stremiosync-plugin/releases/latest/download/StremioSync.plugin.js
+ * @version 0.0.0
  * @author LogicalKarma
  * @license AGPL-3.0-or-later
  *
