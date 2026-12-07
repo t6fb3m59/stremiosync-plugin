@@ -8,7 +8,7 @@
 
 **"Stremio only allows encrypted connections…"** You entered `ws://` or `http://`. Use the bare public IP or domain (e.g. `203.0.113.7`), or `wss://…`.
 
-**"… needs a password" / "Wrong password for …" / "No room with code …"** Enter the server's password in the field the room menu shows (or under Servers in the plugin's settings); it's saved for that server only. "Wrong password" means the saved one no longer matches: type the current one. Passwords are case-sensitive. Codes aren't case-sensitive. Rooms close 10 minutes after everyone leaves, and when the server restarts.
+**"… needs a password" / "The saved password for … didn't work" / "No room with code …"** Passwords are set under **Servers** in the plugin's settings (Settings → Plugins → StremioSync), never in the room menu. A server that needs one shows a password field there; enter it and the plugin checks it with the server straight away ("password saved ✓" or "That password didn't work"). If a saved password stops working, the server's password was changed: enter the new one. Passwords are case-sensitive. Codes aren't case-sensitive. Rooms close 10 minutes after everyone leaves, and when the server restarts.
 
 **The pill doesn't appear.** In Stremio Enhanced → Settings → Plugins, make sure StremioSync is switched on, then restart Stremio.
 

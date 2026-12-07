@@ -10,7 +10,7 @@ All times are **milliseconds**, fractional values accepted. Room times (`at`, `s
 
 | `t` | Fields | Notes |
 |---|---|---|
-| `hello` | `v` (1; anything else is refused with `error` `version`), `name, avatar?, id, passKey, room` **or** `create: true, mode, pauseWhen?, wait?, maxDiff?` | First message, within 8 s. `id`: a secret 8–64 char string; a reconnect with the same `id` takes back the slot. The plugin sends a different one for every server and room (see Identity), so a server can't link someone's rooms. Member ids in `welcome.you`, `room` and `promote` are public ids derived from it. `passKey`: the server password's key, never the password itself: lowercase hex SHA-256 of `stremiosync-server-password:` followed by the password (UTF-8); for `pw` that's `c75824a8ea2591cb1b6a89defa47908b65a03e72546f50503f108ad060832655`. The server derives the same from its own password and compares in constant time; anything else, including the password itself, is refused with `error` `password`. Empty when no password is known for that server. `mode`: `"shared"` or `"host"`. `avatar`: which of Stremio's own profile pictures the member's Stremio shows: `0`–`11` (built-in avatar `https://www.stremio.com/images/avatars/avatar-N.png`), `"default"` (signed in without a picture) or `"anonymous"` (signed out); anything else is ignored, and picture URLs are never accepted. |
+| `hello` | `v` (1; anything else is refused with `error` `version`), `name, avatar?, id, auth?, room` **or** `create: true, mode, pauseWhen?, wait?, maxDiff?` | Sent after the server's `hi`, within 8 s of connecting. `id`: a secret 8–64 char string; a reconnect with the same `id` takes back the slot. The plugin sends a different one for every server and room (see Identity), so a server can't link someone's rooms. Member ids in `welcome.you`, `room` and `promote` are public ids derived from it. `auth: {nonce, proof}`: proof of the server password when `hi` asked for one (see Server passwords); without it, a server with a password answers `error` `password`. `mode`: `"shared"` or `"host"`. `avatar`: which of Stremio's own profile pictures the member's Stremio shows: `0`–`11` (built-in avatar `https://www.stremio.com/images/avatars/avatar-N.png`), `"default"` (signed in without a picture) or `"anonymous"` (signed out); anything else is ignored, and picture URLs are never accepted. |
 | `ping` | `c` | A clock check, answered at once with `pong`. Sent in bursts (8, 150 ms apart) on connecting, reconnecting, waking from sleep and on a new Nostr host; statuses carry the steady ones. |
 | `status` | `key, inPlayer, paused, buf, pos, at, dur, rdy?, pick?, c?, d?` | Every second (every 2 s in Nostr rooms), and at once when the player has loaded a held position. It is also the heartbeat: a member silent for 3 s is offline. `pos` at `at`, as precisely as the player can tell. `buf`: loading (playing or paused). `dur`: the title's length in seconds (0 = unknown), so finishing it isn't counted as dropping out. `rdy`: the `seq` of the room state the player is loaded and in place for. `pick: true`: on the room's title page, picking a source. `c`: a clock check (answered with `pong`). `d`: how long the room's messages take to reach this member (ms: half the best round trip plus twice the jitter), used to schedule starts. |
 | `play` / `pause` / `seek` | `pos` (s), `at`, `rate` | Needs control permission, otherwise `denied` plus `state` (`revert`). A `play` is scheduled (see Scheduled starts): its `at` is set by the server. |
@@ -50,12 +50,13 @@ Members compute the same for the sources on the title's page and look for any sh
 
 | `t` | Fields |
 |---|---|
-| `welcome` | `you, room` (code), `v, srv` |
+| `hi` | `v`, `auth?: {salt, iter, nonce}`. The first message on every connection, before the client says anything: the protocol version, and, when the server has a password, what a proof needs (see Server passwords). No `auth`: no password. |
+| `welcome` | `you, room` (code), `v, srv, serverSig?`. `serverSig`: on a server with a password, its proof that it knows the password too; the client checks it and leaves if it's wrong |
 | `state` | `state {paused, pos, at, rate, seq, hold?, catchup?}, action, by, srv, waiting?, room?`. `action`: `sync`, `revert`, `play`, `pause`, `seek`, `rate`, `media`, `away` (`by` dropped out and `pauseWhen` paused the room), `wait` (`by` opened the title mid-play; the room holds for them), `catchup` (`by` fell further behind than `maxDiff`) or `resume` (a hold ended). `waiting`: who a hold waits for. `room`: the room view, when it changed at the same moment (a `sync` always has it) |
 | `room` | `rv, code, mode, pauseWhen, wait, maxDiff, excused [ids], waiting [ids], hostId, media {key, title, src}, members [{id, name, host, inPlayer, pick, paused, buf, same, drift?, avatar?}]`. Sent only when something in it changed; `rv` numbers the versions. `drift` is rounded as the panel shows it: under 0.15 s is `0`, otherwise tenths |
 | `pong` | `c, r, s`: `c` as sent, `r` when the server received it, `s` when it sent the answer |
 | `denied` | `msg` |
-| `error` | `code` (`password`, `noroom`, `full`, `version`, `busy`), `msg`; the connection then closes. `version`: the `hello` had another protocol `v` (plugin and server are from different releases). `busy`: too many wrong passwords were tried on the server lately, so password checks pause for everyone for a while (the server never reads client addresses, so the limit can't be per client); try again later |
+| `error` | `code` (`password`, `noroom`, `full`, `version`, `busy`), `msg`; the connection then closes. `password`: no proof, or a wrong one. `version`: the `hello` had another protocol `v` (plugin and server are from different releases). `busy`: too many wrong passwords were tried on the server lately, so password checks pause for everyone for a while (the server never reads client addresses, so the limit can't be per client); try again later |
 | `restart` | (none) | The server is shutting down with its rooms saved (`STREMIOSYNC_STATE_FILE`) and will be back shortly; the connection then closes. Reconnect with the same `id` and room code: the room, its state and every member's slot are kept for 60 s after the server is back. The plugin retries about once a second for a minute and shows that the server is restarting |
 
 ## Presence
@@ -79,7 +80,21 @@ An invite is `ss1.` followed by base64url of JSON: `{"s": "<server wss:// URL>",
 
 ## HTTP
 
-`GET /` → a one-line status text. `GET /health` → `{"app":"stremiosync","version":…,"rooms":N}`.
+`GET /` → a one-line status text. `GET /health` → `{"app":"stremiosync","version":…,"password":true|false,"rooms":N}`: `password` says whether joining needs the server password.
+
+## Server passwords
+
+SCRAM-SHA-256 ([RFC 5802](https://www.rfc-editor.org/rfc/rfc5802), [RFC 7677](https://www.rfc-editor.org/rfc/rfc7677)), carried in `hi`, `hello` and `welcome`. The password never goes over the wire, and a proof only works on the connection it was made for.
+
+- `SaltedPassword = PBKDF2-HMAC-SHA256(password, salt, iterations)`, 32 bytes. The password is UTF-8 as typed. The server picks a random 16-byte salt on every start and uses 600,000 iterations; `hi` says which.
+- `ClientKey = HMAC(SaltedPassword, "Client Key")`, `ServerKey = HMAC(SaltedPassword, "Server Key")`, `StoredKey = SHA-256(ClientKey)`. The plugin keeps the password, and `ClientKey` and `ServerKey` for the salt the server last used, so it derives them again only after a server restart.
+- `AuthMessage = "stremiosync," + hi.auth.nonce + "," + hello.auth.nonce`. The server's nonce is new on every connection; the client's is random, 8–64 characters.
+- `hello.auth.proof = ClientKey XOR HMAC(StoredKey, AuthMessage)`. The server recovers `ClientKey` from it and checks `SHA-256(ClientKey) == StoredKey` in constant time.
+- `welcome.serverSig = HMAC(ServerKey, AuthMessage)`.
+
+All of it is base64url without padding. The plugin refuses a `hi.auth` with fewer than 100,000 or more than 10,000,000 iterations, a salt under 16 bytes, or a nonce outside 16–64 characters, and then sends nothing (too few rounds would make its keys cheap to crack; too many would freeze Stremio).  Every wrong proof counts against the server's guess limit (20, then one every 3 s, for the whole server); a `hello` without a proof doesn't. The plugin's Servers settings check a password with a `hello` for room `""`: `error` `noroom` means it was accepted.
+
+Test vector (`password` `pw`, salt the bytes of `protocol-salt-01`, 1000 iterations, server nonce `server-nonce-1`, client nonce `client-nonce-1`): `ClientKey` `i9G5-2f3pfIRR4tcuuTXNP-KvnlOw_ExkaeMDb_Na5I`, `ServerKey` `4TyMfnQBwKxxNtrQREL7UVKk6WyXRoGodFLbzzr8oYQ`, `proof` `cOhlAyhy9eSLFjFO0w_7Kll4R5OlxEVRGJRskRkVkgc`, `serverSig` `VOAgCzchGHRG9fpygt-9uFBOPjYPXGzBog8LO4LcB_0`.
 
 ## Nostr rooms
 

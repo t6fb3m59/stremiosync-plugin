@@ -40,7 +40,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 
 The host can switch between **Everyone** and **Host only** control at any time and pass the crown (♛) to someone else.
 
-Where new rooms go is set under **Servers** in the plugin's settings: public Nostr relays, your own relays, or one or more StremioSync servers, each with its own password.
+Where new rooms go is set under **Servers** in the plugin's settings: public Nostr relays, your own relays, or one or more StremioSync servers. A server that needs a password shows a field for it there, and the password is checked with the server right away; it's never sent, only proven.
 
 ### Supported players
 

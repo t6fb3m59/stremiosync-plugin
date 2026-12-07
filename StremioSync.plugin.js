@@ -29,7 +29,8 @@
     const settings = Object.assign({
         name: "", tab: "join", server: "", lastCode: "",
         servers: [], // [{addr}] as typed
-        passKeys: {}, // server URL -> password key
+        passwords: {}, // server URL -> its password
+        passKeys: {}, // server URL -> keys for the salt it last used
         createMode: "shared", autoFollow: true, autoSource: true, leaveOnClose: true, idleLook: "transparent", pill: null,
         toasts: true, // errors always show
         hideCode: false, // for streaming
@@ -45,7 +46,9 @@
     if (!settings.name || (settings.nameAuto && settings.profileName)) settings.name = defaultName();
     if (!Array.isArray(settings.servers)) settings.servers = [];
     settings.servers = settings.servers.filter((x) => x && typeof x.addr === "string" && x.addr.trim());
+    if (!settings.passwords || typeof settings.passwords !== "object") settings.passwords = {};
     if (!settings.passKeys || typeof settings.passKeys !== "object") settings.passKeys = {};
+    for (const [u, k] of Object.entries(settings.passKeys)) if (!k || typeof k !== "object" || typeof k.ck !== "string") delete settings.passKeys[u];
     if (settings.server && !settings.servers.some((x) => x.addr === settings.server)) settings.servers.push({ addr: settings.server });
     // seed for the per-room keys; never leaves the plugin
     if (!/^[0-9a-f]{64}$/.test(settings.nostrSeed || "")) settings.nostrSeed = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -256,16 +259,114 @@
         } catch (e) { return null; }
     }
 
-    // passwords are kept and sent only as a per-server key, never as typed
-    async function passKeyOf(pw) {
-        const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("stremiosync-server-password:" + pw));
-        return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
+    // --- server passwords (auth:begin)
+    // SCRAM-SHA-256 (RFC 5802, RFC 7677) on WebCrypto: the password is never sent
+    const Auth = (function () {
+        const enc = (str) => new TextEncoder().encode(str);
+        const b64 = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        const unb64 = (str) => Uint8Array.from(atob(String(str).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+        async function hmac(key, msg) {
+            const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+            return new Uint8Array(await crypto.subtle.sign("HMAC", k, typeof msg === "string" ? enc(msg) : msg));
+        }
+        const sha256 = async (b) => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
+        async function salted(password, salt, iterations) {
+            const base = await crypto.subtle.importKey("raw", enc(password), "PBKDF2", false, ["deriveBits"]);
+            return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, base, 256));
+        }
+        async function keys(password, salt, iterations) {
+            const sp = await salted(password, salt, iterations);
+            return { ck: await hmac(sp, "Client Key"), sk: await hmac(sp, "Server Key") };
+        }
+        const message = (serverNonce, clientNonce) => "stremiosync," + serverNonce + "," + clientNonce;
+        async function proof(ck, am) {
+            const sig = await hmac(await sha256(ck), am);
+            return ck.map((b, i) => b ^ sig[i]);
+        }
+        const serverSig = (sk, am) => hmac(sk, am);
+        const nonce = () => b64(crypto.getRandomValues(new Uint8Array(18)));
+        return { b64, unb64, keys, message, proof, serverSig, nonce };
+    })();
+    // (auth:end)
+
+    // too few rounds make the keys cheap to crack, too many freeze Stremio
+    function soundAuth(a) {
+        if (!a || typeof a.salt !== "string" || typeof a.nonce !== "string" || !Number.isInteger(a.iter)) return false;
+        if (a.iter < 100000 || a.iter > 10000000 || a.nonce.length < 16 || a.nonce.length > 64) return false;
+        try { return Auth.unb64(a.salt).length >= 16; } catch (e) { return false; }
     }
-    const passKeyFor = (url) => (url && typeof settings.passKeys[url] === "string" ? settings.passKeys[url] : "");
-    async function setPassword(url, pw) {
-        if (!url) return;
-        if (pw) settings.passKeys[url] = await passKeyOf(pw); else delete settings.passKeys[url];
+    // the server picks a new salt on every start: keys are made again then, once
+    async function keysFor(url, a) {
+        const cached = url && settings.passKeys[url];
+        if (cached && cached.salt === a.salt && cached.iter === a.iter) return cached;
+        const pw = url && settings.passwords[url];
+        if (!pw) return null;
+        const k = await Auth.keys(pw, Auth.unb64(a.salt), a.iter);
+        settings.passKeys[url] = { salt: a.salt, iter: a.iter, ck: Auth.b64(k.ck), sk: Auth.b64(k.sk) };
         save();
+        return settings.passKeys[url];
+    }
+    // this connection's proof, and the signature the server must answer with
+    async function signHello(k, serverNonce) {
+        const cn = Auth.nonce(), am = Auth.message(serverNonce, cn);
+        const proof = await Auth.proof(Auth.unb64(k.ck), am);
+        return { auth: { nonce: cn, proof: Auth.b64(proof) }, expect: Auth.b64(await Auth.serverSig(Auth.unb64(k.sk), am)) };
+    }
+    // a test connection (joins no room): what the server needs, and whether the saved password works
+    function testServer(url) {
+        return new Promise((done) => {
+            let ws, settled = false;
+            const finish = (r) => { if (settled) return; settled = true; clearTimeout(t); try { ws.close(); } catch (e) { /* ignore */ } done(r); };
+            // a server that never says hi is from an older release
+            const t = setTimeout(() => finish({ state: ws && ws.readyState === 1 ? "version" : "unreachable" }), 6000);
+            try { ws = new WebSocket(url); } catch (e) { finish({ state: "unreachable" }); return; }
+            ws.onmessage = async (ev) => {
+                let m; try { m = JSON.parse(ev.data); } catch (e) { finish({ state: "unreachable" }); return; }
+                if (m.t === "hi") {
+                    if (m.v !== PROTO) { finish({ state: "version" }); return; }
+                    if (!m.auth) { finish({ state: "open" }); return; }
+                    if (!soundAuth(m.auth)) { finish({ state: "unsound" }); return; }
+                    let h = null;
+                    try { const k = await keysFor(url, m.auth); if (k) h = await signHello(k, m.auth.nonce); } catch (e) { /* treated as none */ }
+                    if (!h) { finish({ state: "needs" }); return; }
+                    if (ws.readyState === 1) ws.send(JSON.stringify({ t: "hello", v: PROTO, room: "", auth: h.auth }));
+                } else if (m.t === "error") {
+                    // no room by that (empty) code: it got past the password
+                    finish({ state: { noroom: "ok", password: "wrong", busy: "busy", version: "version" }[m.code] || "unreachable" });
+                }
+            };
+            ws.onerror = ws.onclose = () => finish({ state: "unreachable" });
+        });
+    }
+    const serverTests = new Map(); // url -> { state, at } or { state: "checking" }
+    function retestServer(url, quiet) {
+        serverTests.set(url, { state: "checking" });
+        if (!quiet) redrawServers();
+        return testServer(url).then((r) => { serverTests.set(url, Object.assign(r, { at: Date.now() })); redrawServers(); return r; });
+    }
+    // kept only if the server accepts it
+    async function setPassword(url, pw) {
+        settings.passwords[url] = pw;
+        delete settings.passKeys[url];
+        save();
+        const r = await retestServer(url);
+        if (r.state === "wrong") forgetPassword(url, true);
+        return r;
+    }
+    function forgetPassword(url, quiet) {
+        delete settings.passwords[url];
+        delete settings.passKeys[url];
+        save();
+        return quiet ? Promise.resolve() : retestServer(url);
+    }
+    const settingsPlace = () => (seAPI && !prefsInPanel ? "Settings → Plugins → StremioSync → Servers" : "⚙ Settings → Servers");
+    // the menu never asks: point to where passwords are set
+    function needPassword(sess, sent) {
+        if (!settings.servers.some((x) => { const o = serverURL(x.addr); return !o.err && o.url === sess.url; })) addServer(sess.label);
+        serverTests.delete(sess.url);
+        redrawServers();
+        fail(sent ? "The saved password for " + sess.label + " didn't work: update it in " + settingsPlace() + "."
+            : sess.label + " needs a password: enter it in " + settingsPlace() + ".");
     }
     function addServer(addr) {
         addr = String(addr || "").trim();
@@ -277,7 +378,7 @@
     function removeServer(addr) {
         settings.servers = settings.servers.filter((x) => x.addr !== addr);
         const u = serverURL(addr);
-        if (!u.err && !settings.servers.some((x) => { const o = serverURL(x.addr); return !o.err && o.url === u.url; })) delete settings.passKeys[u.url];
+        if (!u.err && !settings.servers.some((x) => { const o = serverURL(x.addr); return !o.err && o.url === u.url; })) { delete settings.passwords[u.url]; delete settings.passKeys[u.url]; }
         if (settings.server === addr) useServer(""); else save();
     }
     // where new rooms go
@@ -285,7 +386,6 @@
         addr = String(addr || "").trim();
         if (addr) addServer(addr);
         settings.server = addr; save();
-        if (S.needPass) { const u = serverURL(addr); if (u.err || u.url !== S.needPass.url) S.needPass = false; }
         const field = document.querySelector('input.plugin-setting-input[data-key="server"]');
         if (field) field.value = addr;
         if (seAPI && !prefsInPanel) seAPI.saveSetting("server", addr).catch(() => {});
@@ -1042,6 +1142,8 @@
         return id;
     }
     let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lastFromServer = 0, restartAt = 0;
+    // the signature this connection's welcome must carry
+    let sentProof = false, expectSig = null;
     // the server said it's restarting with the rooms saved: retry quickly for a minute
     const restarting = () => restartAt && Clock.mono() - restartAt < 60000;
     const viaNostr = () => !!(S.session && S.session.nostr);
@@ -1125,22 +1227,38 @@
         try { sock = new WebSocket(sess.url); } catch (e) { fail(e.message || "Can't connect"); return; }
         ws = sock;
         resetClock();
-        let opened = false;
+        sentProof = false; expectSig = null;
+        let opened = false, hiT = null;
+        const olderRelease = "This server runs an older StremioSync release. Update the server or the plugin so both are the same release.";
         sock.onopen = () => {
             opened = true;
             lastFromServer = Clock.mono();
-            slot.then((id) => {
-                if (ws !== sock || sock.readyState !== 1) return;
-                helloAt = Clock.mono();
-                sock.send(JSON.stringify({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), id, passKey: passKeyFor(sess.url),
-                    room: sess.code || "", create: !sess.code && !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff() }));
-                clockBurst();
-            });
+            hiT = setTimeout(() => { if (ws === sock && S.session === sess) fail(olderRelease); }, 6000);
         };
+        // the server speaks first: its release, and what a password proof needs
+        async function greet(hi) {
+            clearTimeout(hiT);
+            if (hi.v !== PROTO) { fail("This server runs a different StremioSync release. Update the plugin or the server so both are the same release."); return; }
+            let auth = null;
+            if (hi.auth) {
+                if (!soundAuth(hi.auth)) { fail(sess.label + " asks for its password in an unsafe way, so the plugin won't send anything. Check the server's address."); return; }
+                let h = null;
+                try { const k = await keysFor(sess.url, hi.auth); if (k) h = await signHello(k, hi.auth.nonce); } catch (e) { /* treated as none */ }
+                if (!h) { needPassword(sess, false); return; }
+                auth = h.auth; sentProof = true; expectSig = h.expect;
+            }
+            const id = await slot;
+            if (ws !== sock || sock.readyState !== 1) return;
+            helloAt = Clock.mono();
+            sock.send(JSON.stringify(Object.assign({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), id,
+                room: sess.code || "", create: !sess.code && !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff() }, auth ? { auth } : {})));
+            clockBurst();
+        }
         sock.onmessage = (ev) => {
             if (ws !== sock) return;
             lastFromServer = Clock.mono();
             let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+            if (m.t === "hi") { greet(m); return; }
             onMsg(m);
         };
         sock.onerror = () => { /* onclose follows */ };
@@ -1244,7 +1362,7 @@
                 // first rough clock reading, from the welcome
                 if (!clock.ready && !(nl && nl.hosting()) && typeof m.srv === "number" && helloAt) clock.add(helloAt, m.srv, m.srv, Clock.mono());
                 if (m.v !== PROTO) { fail(viaNostr() ? "This room's host runs a different StremioSync release. Both of you need the same release: update the plugin." : "This server runs a different StremioSync release. Update the plugin or the server so both are the same release."); return; }
-                S.needPass = false;
+                if (!viaNostr() && expectSig !== null && m.serverSig !== expectSig) { fail((S.session ? S.session.label : "The server") + " couldn't prove it knows the password, so the plugin didn't trust it. Check the server's address."); return; }
                 visit.key = null; visit.joined = false; visit.settled = false; // a new room: decided afresh on the next tick
                 positionedSeq = null; rdySent = null;
                 S.you = m.you; S.conn = "connected"; S.connMsg = ""; retries = 0; restartAt = 0;
@@ -1281,11 +1399,8 @@
             case "denied": toast(m.msg || "Only the host controls playback", true); break;
             case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
             case "error":
-                if (m.code === "password" && S.session) {
-                    const had = !!passKeyFor(S.session.url);
-                    S.needPass = { url: S.session.url, label: S.session.label, had };
-                    fail(had ? "Wrong password for " + S.session.label : S.session.label + " needs a password: enter it below");
-                } else if (m.code === "noroom" || m.code === "full" || m.code === "version" || m.code === "password" || m.code === "busy") fail(m.msg); // busy: reconnecting would only add to it
+                if (m.code === "password" && S.session && !S.session.nostr) needPassword(S.session, sentProof);
+                else if (m.code === "noroom" || m.code === "full" || m.code === "version" || m.code === "password" || m.code === "busy") fail(m.msg); // busy: reconnecting would only add to it
                 else toast(m.msg || "Error", true);
                 break;
         }
@@ -3290,7 +3405,7 @@ ${SERVERS_CSS}
     // replaces Stremio Enhanced's plain Server field, which can't hold passwords
     function serversHTML() {
         const rows = [{ addr: "", title: "Public Nostr relays", sub: "End-to-end encrypted, nothing to set up" }].concat(settings.servers.map((x) => ({ addr: x.addr })));
-        return `<div class="ssv-note">Pick where new rooms go. Invites open their room wherever it is. A password is kept only as a key that works for StremioSync, and only ever goes to its own server.</div>` + rows.map((r) => {
+        return `<div class="ssv-note">Pick where new rooms go. Invites open their room wherever it is. A server that needs a password asks for it here, once. It's kept for that server and never sent: the plugin proves it.</div>` + rows.map((r) => {
             const on = (settings.server || "") === r.addr;
             let sub = esc(r.sub || ""), bad = false, pass = "";
             if (r.addr) {
@@ -3299,10 +3414,21 @@ ${SERVERS_CSS}
                 else if (t.err) { sub = esc(t.err); bad = true; }
                 else if (t.nostr) sub = "Your Nostr relays, end-to-end encrypted";
                 else {
-                    const saved = !!passKeyFor(t.url);
-                    sub = "StremioSync server" + (saved ? " · password saved" : "");
-                    pass = `<div class="ssv-pass"><input type="password" data-ssv-pass="${esc(t.url)}" data-label="${esc(t.label)}" autocomplete="new-password" spellcheck="false" placeholder="${saved ? "Saved: type a new one to replace it" : "Password, if it has one"}" aria-label="Password for ${esc(t.label)}">`
-                        + (saved ? `<button class="ssv-btn" data-ssv="forget" data-url="${esc(t.url)}">Forget</button>` : "") + `</div>`;
+                    let st = serverTests.get(t.url);
+                    if (!st || (st.at && Date.now() - st.at > 60000)) { retestServer(t.url, true); st = { state: "checking" }; }
+                    const field = (ph) => `<div class="ssv-pass"><input type="password" data-ssv-pass="${esc(t.url)}" data-label="${esc(t.label)}" autocomplete="new-password" spellcheck="false" placeholder="${ph}" aria-label="Password for ${esc(t.label)}"></div>`;
+                    const forget = `<div class="ssv-pass"><button class="ssv-btn" data-ssv="forget" data-url="${esc(t.url)}">Forget the password</button></div>`;
+                    ({
+                        checking: () => { sub = "StremioSync server · checking…"; },
+                        open: () => { sub = "StremioSync server · no password needed"; },
+                        ok: () => { sub = "StremioSync server · password saved ✓"; pass = forget; },
+                        needs: () => { sub = "StremioSync server · needs a password"; pass = field("Password"); },
+                        wrong: () => { sub = "That password didn't work"; bad = true; pass = field("Password"); },
+                        busy: () => { sub = "Too many wrong passwords were tried on this server: try again in a minute"; bad = true; pass = field("Password"); },
+                        version: () => { sub = "Runs a different StremioSync release: update the plugin or the server"; bad = true; },
+                        unsound: () => { sub = "Asks for its password in an unsafe way: not trusted"; bad = true; },
+                        unreachable: () => { sub = "Can't reach it over wss://: check the address and its HTTPS certificate"; bad = true; },
+                    }[st.state] || (() => {}))();
                 }
             }
             return `<div class="ssv-row${on ? " on" : ""}"><div class="ssv-top">`
@@ -3324,7 +3450,7 @@ ${SERVERS_CSS}
             const act = b.dataset.ssv;
             if (act === "use") useServer(b.dataset.addr);
             else if (act === "remove") { removeServer(b.dataset.addr); redrawServers(); }
-            else if (act === "forget") setPassword(b.dataset.url, "").then(() => { note("a saved server password was forgotten"); redrawServers(); });
+            else if (act === "forget") forgetPassword(b.dataset.url).then(() => note("a saved server password was forgotten"));
             else if (act === "add") addTyped(box);
         });
         box.addEventListener("keydown", (e) => {
@@ -3340,7 +3466,7 @@ ${SERVERS_CSS}
         const pw = input.value;
         input.value = "";
         if (!pw) return;
-        setPassword(input.dataset.ssvPass, pw).then(() => { note("password saved for", input.dataset.label); redrawServers(); }, (e) => log("couldn't save the password", e));
+        setPassword(input.dataset.ssvPass, pw).then((r) => note("password for", input.dataset.label + ":", r.state), (e) => { log("couldn't check the password", e); retestServer(input.dataset.ssvPass); });
     }
     function addTyped(box) {
         const el = box.querySelector("[data-ssv-new]"), v = el ? el.value.trim() : "";
@@ -3433,7 +3559,6 @@ ${SERVERS_CSS}
                 <label>Who controls playback</label><select id="mode"><option value="shared">Everyone</option><option value="host">Only me (host)</option></select>
                 ${whereNote()}
                 <button class="btn" data-a="create">Create room</button>`}
-              <div id="passRow"${S.needPass ? "" : " hidden"}><label id="passLabel">${S.needPass ? "Password for " + esc(S.needPass.label) : "Server password"}</label><input id="spass" type="password" autocomplete="new-password" spellcheck="false" placeholder="${S.needPass && S.needPass.had ? "Saved password was refused" : "Asked once, saved for this server"}"></div>
               <div id="err"></div>`;
             const sel = root.getElementById("mode");
             if (sel) { sel.value = settings.createMode; sel.addEventListener("change", () => { settings.createMode = sel.value; save(); }); }
@@ -3490,9 +3615,6 @@ ${SERVERS_CSS}
             }
             const err = root.getElementById("err");
             if (err) setHTML(err, S.conn === "error" && S.connMsg ? `<div class="banner err-box">${esc(S.connMsg)}</div>` : "");
-            const pr = root.getElementById("passRow"); if (pr) pr.hidden = !S.needPass;
-            const pl = root.getElementById("passLabel"); if (pl && S.needPass) pl.textContent = "Password for " + S.needPass.label;
-            const pf = root.getElementById("spass"); if (pf && S.needPass) pf.placeholder = S.needPass.had ? "Saved password was refused" : "Asked once, saved for this server";
             const w = whereText(); panel.querySelectorAll(".where").forEach((el) => { if (el.innerHTML !== w) el.innerHTML = w; });
             const busy = !!S.session || !!S.resolving;
             panel.querySelectorAll('[data-a="create"],[data-a="join"],[data-a="joininvite"]').forEach((b) => {
@@ -3574,13 +3696,6 @@ ${SERVERS_CSS}
         render();
     }
 
-    // save a typed password for the server being joined, then clear the field
-    function takePassword(url) {
-        const el = root && root.getElementById("spass"), pw = el ? el.value : "";
-        if (el) el.value = "";
-        if (!pw || !S.needPass || !url || S.needPass.url !== url) return Promise.resolve();
-        return setPassword(url, pw).catch((e) => log("couldn't save the password", e));
-    }
     function useInvite(text) {
         const inv = readInvite(text);
         if (!inv) { S.conn = "error"; S.connMsg = "That isn't a StremioSync invite"; render(); return false; }
@@ -3590,7 +3705,7 @@ ${SERVERS_CSS}
         save();
         if (inv.nostr) { startSession(inv); return true; }
         settings.lastCode = inv.code; save();
-        takePassword(inv.url).then(() => startSession({ url: inv.url, label: inv.label, code: inv.code }));
+        startSession({ url: inv.url, label: inv.label, code: inv.code });
         return true;
     }
 
@@ -3613,7 +3728,7 @@ ${SERVERS_CSS}
         };
         const withTarget = (go) => {
             S.conn = "idle"; S.connMsg = ""; S.resolving = true; render();
-            resolveTarget(settings.server).then((u) => (u.err ? u : takePassword(u.url).then(() => u))).then((u) => {
+            resolveTarget(settings.server).then((u) => {
                 S.resolving = false;
                 if (u.err) { S.conn = "error"; S.connMsg = u.err; render(); return; }
                 go(u);
