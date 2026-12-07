@@ -129,6 +129,8 @@
     const isHost = () => !!(S.room && S.you && S.room.hostId === S.you);
     const canControl = () => !!S.room && (isHost() || S.room.mode === "shared");
     const inRoom = () => !!S.session && !!S.room;
+    // the room's code as this plugin knows it: a server only ever has its tag
+    const roomCode = () => (S.session && S.session.code) || (S.room && S.room.code) || "";
 
     // --- server link
     // wss:// only, except for localhost
@@ -285,14 +287,23 @@
         }
         const serverSig = (sk, am) => hmac(sk, am);
         const nonce = () => b64(crypto.getRandomValues(new Uint8Array(18)));
-        return { b64, unb64, keys, message, proof, serverSig, nonce };
+        // a room's code works like its password, but it's random and long, so no PBKDF2
+        async function room(code) {
+            const salted = await hmac(enc(code), "stremiosync room key");
+            const ck = await hmac(salted, "Client Key");
+            return { tag: b64(await hmac(enc(code), "stremiosync room tag")), ck, stored: await sha256(ck), sk: await hmac(salted, "Server Key") };
+        }
+        const roomMessage = (serverNonce, clientNonce) => "stremiosync-room," + serverNonce + "," + clientNonce;
+        return { b64, unb64, keys, message, proof, serverSig, nonce, room, roomMessage };
     })();
     // (auth:end)
 
     // too few rounds make the keys cheap to crack, too many freeze Stremio
-    function soundAuth(a) {
-        if (!a || typeof a.salt !== "string" || typeof a.nonce !== "string" || !Number.isInteger(a.iter)) return false;
-        if (a.iter < 100000 || a.iter > 10000000 || a.nonce.length < 16 || a.nonce.length > 64) return false;
+    function soundHi(hi) {
+        if (typeof hi.nonce !== "string" || hi.nonce.length < 16 || hi.nonce.length > 64) return false;
+        const a = hi.auth;
+        if (!a) return true;
+        if (typeof a.salt !== "string" || !Number.isInteger(a.iter) || a.iter < 100000 || a.iter > 10000000) return false;
         try { return Auth.unb64(a.salt).length >= 16; } catch (e) { return false; }
     }
     // the server picks a new salt on every start: keys are made again then, once
@@ -324,10 +335,10 @@
                 let m; try { m = JSON.parse(ev.data); } catch (e) { finish({ state: "unreachable" }); return; }
                 if (m.t === "hi") {
                     if (m.v !== PROTO) { finish({ state: "version" }); return; }
+                    if (!soundHi(m)) { finish({ state: "unsound" }); return; }
                     if (!m.auth) { finish({ state: "open" }); return; }
-                    if (!soundAuth(m.auth)) { finish({ state: "unsound" }); return; }
                     let h = null;
-                    try { const k = await keysFor(url, m.auth); if (k) h = await signHello(k, m.auth.nonce); } catch (e) { /* treated as none */ }
+                    try { const k = await keysFor(url, m.auth); if (k) h = await signHello(k, m.nonce); } catch (e) { /* treated as none */ }
                     if (!h) { finish({ state: "needs" }); return; }
                     if (ws.readyState === 1) ws.send(JSON.stringify({ t: "hello", v: PROTO, room: "", auth: h.auth }));
                 } else if (m.t === "error") {
@@ -1143,7 +1154,7 @@
     }
     let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lastFromServer = 0, restartAt = 0;
     // the signature this connection's welcome must carry
-    let sentProof = false, expectSig = null;
+    let sentProof = false, expectSig = null, expectRoomSig = null;
     // the server said it's restarting with the rooms saved: retry quickly for a minute
     const restarting = () => restartAt && Clock.mono() - restartAt < 60000;
     const viaNostr = () => !!(S.session && S.session.nostr);
@@ -1227,7 +1238,7 @@
         try { sock = new WebSocket(sess.url); } catch (e) { fail(e.message || "Can't connect"); return; }
         ws = sock;
         resetClock();
-        sentProof = false; expectSig = null;
+        sentProof = false; expectSig = null; expectRoomSig = null;
         let opened = false, hiT = null;
         const olderRelease = "This server runs an older StremioSync release. Update the server or the plugin so both are the same release.";
         sock.onopen = () => {
@@ -1239,19 +1250,24 @@
         async function greet(hi) {
             clearTimeout(hiT);
             if (hi.v !== PROTO) { fail("This server runs a different StremioSync release. Update the plugin or the server so both are the same release."); return; }
+            if (!soundHi(hi)) { fail(sess.label + " doesn't log in safely, so the plugin won't send anything. Check the server's address."); return; }
             let auth = null;
             if (hi.auth) {
-                if (!soundAuth(hi.auth)) { fail(sess.label + " asks for its password in an unsafe way, so the plugin won't send anything. Check the server's address."); return; }
                 let h = null;
-                try { const k = await keysFor(sess.url, hi.auth); if (k) h = await signHello(k, hi.auth.nonce); } catch (e) { /* treated as none */ }
+                try { const k = await keysFor(sess.url, hi.auth); if (k) h = await signHello(k, hi.nonce); } catch (e) { /* treated as none */ }
                 if (!h) { needPassword(sess, false); return; }
                 auth = h.auth; sentProof = true; expectSig = h.expect;
             }
+            // the code never leaves the plugin: a new room gets its tag and keys, a join proves the code
+            const r = await Auth.room(sess.code), cn = Auth.nonce(), am = Auth.roomMessage(hi.nonce, cn);
+            const room = sess.create ? { roomKeys: { tag: r.tag, stored: Auth.b64(r.stored), server: Auth.b64(r.sk) } }
+                : { room: r.tag, roomAuth: { nonce: cn, proof: Auth.b64(await Auth.proof(r.ck, am)) } };
+            expectRoomSig = sess.create ? null : Auth.b64(await Auth.serverSig(r.sk, am));
             const id = await slot;
             if (ws !== sock || sock.readyState !== 1) return;
             helloAt = Clock.mono();
             sock.send(JSON.stringify(Object.assign({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), id,
-                room: sess.code || "", create: !sess.code && !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff() }, auth ? { auth } : {})));
+                create: !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff() }, room, auth ? { auth } : {})));
             clockBurst();
         }
         sock.onmessage = (ev) => {
@@ -1363,12 +1379,14 @@
                 if (!clock.ready && !(nl && nl.hosting()) && typeof m.srv === "number" && helloAt) clock.add(helloAt, m.srv, m.srv, Clock.mono());
                 if (m.v !== PROTO) { fail(viaNostr() ? "This room's host runs a different StremioSync release. Both of you need the same release: update the plugin." : "This server runs a different StremioSync release. Update the plugin or the server so both are the same release."); return; }
                 if (!viaNostr() && expectSig !== null && m.serverSig !== expectSig) { fail((S.session ? S.session.label : "The server") + " couldn't prove it knows the password, so the plugin didn't trust it. Check the server's address."); return; }
+                if (!viaNostr() && expectRoomSig !== null && m.roomSig !== expectRoomSig) { fail((S.session ? S.session.label : "The server") + " couldn't prove it holds this room, so the plugin didn't trust it. Check the server's address."); return; }
                 visit.key = null; visit.joined = false; visit.settled = false; // a new room: decided afresh on the next tick
                 positionedSeq = null; rdySent = null;
                 S.you = m.you; S.conn = "connected"; S.connMsg = ""; retries = 0; restartAt = 0;
                 roomRv = -1; roomPending = []; roomGapSince = 0; resyncAt = 0;
-                if (S.session) S.session.code = m.room;
-                settings.lastCode = m.room;
+                // a server knows rooms only by their tag; Nostr rooms say their code
+                if (S.session) { if (viaNostr()) S.session.code = m.room; S.session.create = false; }
+                settings.lastCode = roomCode();
                 if (S.session) settings.active = Object.assign({}, S.session, { create: false, at: Date.now() });
                 // remember servers joined by invite
                 if (S.session && !S.session.nostr) { const own = serverURL(S.session.label); addServer(!own.err && own.url === S.session.url ? S.session.label : S.session.url); redrawServers(); }
@@ -1400,6 +1418,8 @@
             case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
             case "error":
                 if (m.code === "password" && S.session && !S.session.nostr) needPassword(S.session, sentProof);
+                else if (m.code === "noroom" && S.session && !S.session.nostr) fail("No room with code " + Nostr.showCode(S.session.code) + " on " + S.session.label + ". Check the code, or ask for the invite again.");
+                else if (m.code === "taken") fail("Couldn't create the room. Try again.");
                 else if (m.code === "noroom" || m.code === "full" || m.code === "version" || m.code === "password" || m.code === "busy") fail(m.msg); // busy: reconnecting would only add to it
                 else toast(m.msg || "Error", true);
                 break;
@@ -1567,7 +1587,7 @@
         return macKeys.get(code);
     }
     function sourcePrints(seg, key) {
-        const code = S.room && S.room.code;
+        const code = roomCode();
         if (!code || !seg || !key || !(crypto && crypto.subtle)) return Promise.resolve([]);
         const id = code + "\n" + key + "\n" + seg;
         if (!printCache.has(id)) {
@@ -1592,8 +1612,8 @@
     function trackMySource() {
         if (!isPlayer() || !inRoom() || !S.room) return;
         const key = mediaKey(), seg = streamSeg(location.hash);
-        if (key === mySrc.key && seg === mySrc.seg && S.room.code === mySrc.code) return;
-        const want = { key, seg, code: S.room.code, prints: null };
+        if (key === mySrc.key && seg === mySrc.seg && roomCode() === mySrc.code) return;
+        const want = { key, seg, code: roomCode(), prints: null };
         mySrc = want;
         sourcePrints(seg, key).then((p) => { if (mySrc === want) want.prints = p; });
     }
@@ -3426,7 +3446,7 @@ ${SERVERS_CSS}
                         wrong: () => { sub = "That password didn't work"; bad = true; pass = field("Password"); },
                         busy: () => { sub = "Too many wrong passwords were tried on this server: try again in a minute"; bad = true; pass = field("Password"); },
                         version: () => { sub = "Runs a different StremioSync release: update the plugin or the server"; bad = true; },
-                        unsound: () => { sub = "Asks for its password in an unsafe way: not trusted"; bad = true; },
+                        unsound: () => { sub = "Doesn't log in safely: not trusted"; bad = true; },
                         unreachable: () => { sub = "Can't reach it over wss://: check the address and its HTTPS certificate"; bad = true; },
                     }[st.state] || (() => {}))();
                 }
@@ -3552,7 +3572,7 @@ ${SERVERS_CSS}
                 <button class="btn" data-a="joininvite">Join room</button>
                 <button class="linkbtn" data-a="showcode">Have a room code instead?</button>
                 <div id="codeRow"${S.codeOpen ? "" : " hidden"}>
-                  <input id="code" maxlength="24" value="${settings.hideCode ? "" : esc(settings.lastCode)}"${settings.hideCode ? ' class="masked"' : ""} placeholder="${settings.server ? "e.g. P6VDY6" : "e.g. ABCD-EFGH-JKMN-PQRS"}" spellcheck="false" style="margin-top:8px;text-transform:uppercase;letter-spacing:2px;font-weight:700">
+                  <input id="code" maxlength="24" value="${settings.hideCode ? "" : esc(settings.lastCode)}"${settings.hideCode ? ' class="masked"' : ""} placeholder="e.g. ABCD-EFGH-JKMN-PQRS" spellcheck="false" style="margin-top:8px;text-transform:uppercase;letter-spacing:2px;font-weight:700">
                   ${whereNote()}
                   <button class="btn ghost" data-a="join">Join with code</button>
                 </div>` : `
@@ -3602,7 +3622,7 @@ ${SERVERS_CSS}
         if (v === "prefs") { const w = whereText(); panel.querySelectorAll(".where").forEach((el) => { if (el.innerHTML !== w) el.innerHTML = w; }); return; }
         if (v === "busy") {
             const s = S.session || {};
-            root.getElementById("busyText").textContent = (s.code ? "Joining room " + (s.nostr ? Nostr.showCode(s.code) : s.code) : "Creating a room") + "…";
+            root.getElementById("busyText").textContent = (s.code ? "Joining room " + Nostr.showCode(s.code) : "Creating a room") + "…";
             const rb = s.nostr ? relayNow(s) : null;
             root.getElementById("busySub").textContent = s.nostr ? "via " + (rb.primary ? rb.kind + " " + rb.primary : s.label) : "on " + (s.label || "");
             return;
@@ -3658,11 +3678,11 @@ ${SERVERS_CSS}
         setHTML(root.getElementById("nowWhere"), where);
         setHTML(root.getElementById("nowOpen"), open);
 
-        const code = S.room.code || sess.code || "";
+        const code = roomCode();
         const invite = makeInvite(sess, code);
         setHTML(root.getElementById("share"), `<div class="card invite">
             <div class="invite-acts"><button class="btn" data-copy="${esc(invite)}">${copyLabel(invite, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
-            <div class="code-line"><span>Room code</span><span class="code">${settings.hideCode ? (sess.nostr ? "••••-••••-••••-••••" : "••••••") : esc(sess.nostr ? Nostr.showCode(code) : code)}</span></div></div>`);
+            <div class="code-line"><span>Room code</span><span class="code">${settings.hideCode ? "••••-••••-••••-••••" : esc(Nostr.showCode(code))}</span></div></div>`);
 
         const mode = (S.room && S.room.mode) || "shared";
         const seg = (attr, value, opts) => `<div class="seg rule-seg">${opts.map(([k, l]) => `<button data-${attr}="${k}" class="${value === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
@@ -3758,9 +3778,9 @@ ${SERVERS_CSS}
                 if (!code) { S.conn = "error"; S.connMsg = "Enter the room code your friend sent you"; render(); return; }
                 settings.lastCode = code; save();
                 withTarget((u) => {
-                    if (u.nostr && !Nostr.validCode(code)) {
+                    if (!Nostr.validCode(code)) {
                         S.conn = "error";
-                        S.connMsg = code.length <= 8 ? "That code is for a room on a server: ask for the invite instead" : "Room codes for Nostr rooms have 16 characters, like ABCD-EFGH-JKMN-PQRS";
+                        S.connMsg = "Room codes have 16 characters, like ABCD-EFGH-JKMN-PQRS";
                         render(); return;
                     }
                     startSession(u.nostr ? nostrSession(code, u.relays) : { url: u.url, label: u.label, code });
@@ -3771,7 +3791,7 @@ ${SERVERS_CSS}
                 readForm();
                 settings.createMode = val("mode") || "shared"; save();
                 withTarget((u) => startSession(u.nostr ? Object.assign(nostrSession("", u.relays), { create: true, mode: settings.createMode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff() })
-                    : { url: u.url, label: u.label, code: "", create: true, mode: settings.createMode }));
+                    : { url: u.url, label: u.label, code: Nostr.newCode(), create: true, mode: settings.createMode }));
                 break;
             }
             case "pasteinvite":
@@ -3834,7 +3854,7 @@ ${SERVERS_CSS}
     }
     // run StremioSyncDebug() in the dev tools console
     window.StremioSyncDebug = () => ({
-        conn: S.conn, connMsg: S.connMsg, room: S.room && S.room.code, you: S.you, host: isHost(),
+        conn: S.conn, connMsg: S.connMsg, room: S.room ? roomCode() : null, you: S.you, host: isHost(),
         log: timeline.slice(), isHost: isHost(),
         profileName: { using: settings.name, followsProfile: settings.nameAuto, lastSeen: nameSeen.name, where: nameSeen.spot,
             secondsAgo: nameSeen.at ? Math.round((Date.now() - nameSeen.at) / 1000) : null, skipped: nameSeen.skipped,

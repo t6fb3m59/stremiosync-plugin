@@ -38,7 +38,7 @@ When new rooms go to public Nostr relays (or your own), the host's plugin plays 
 
 ## Rooms on a server
 
-- `create` → the server makes a room with a 6-character code (no look-alike characters) and makes the creator its host.
+- `create` → the plugin makes a 16-character code (no look-alike characters, as in Nostr rooms) and gives the server only a tag and keys derived from it; the server makes a room and makes the creator its host. Joining proves the code without sending it, so the server never has codes (see the protocol's Room codes).
 - `join` → by code. The plugin's ID for that server and room lets a reconnect take over its old slot instead of duplicating it. It is different for every server and room, so rooms can't be linked by it.
 - Someone silent for 3 s is offline (statuses come every second); a closed connection keeps its slot for those 3 s, so a quick reconnect goes unnoticed. Leaving on purpose (`bye`) frees it at once.
 - The host keeps the crown for 20 s after dropping (not after leaving on purpose). After that it passes to the longest-present member. The host can also hand it over.

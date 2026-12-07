@@ -60,7 +60,7 @@ Where new rooms go is set under **Servers** in the plugin's settings: public Nos
 | Setup | None, or your own relays | One container with TLS in front ([server](https://github.com/t6fb3m59/stremiosync-server)) |
 | Encryption | End-to-end | In transit only: the server sees its rooms |
 | Who runs the room | The host's Stremio (handed over if they leave) | The server |
-| Room codes | 16 characters (the code is the key) | 6 characters, plus an optional password |
+| Room codes | 16 characters (the code is the key) | 16 characters (the code is the secret), plus an optional password |
 | Depends on | Third-party relays, unless you run your own | Only your server |
 | Rate limits | Public relays limit how often anyone may send | None |
 
