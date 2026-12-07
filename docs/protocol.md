@@ -56,6 +56,7 @@ Members compute the same for the sources on the title's page and look for any sh
 | `pong` | `c, r, s`: `c` as sent, `r` when the server received it, `s` when it sent the answer |
 | `denied` | `msg` |
 | `error` | `code` (`password`, `noroom`, `full`, `version`, `busy`), `msg`; the connection then closes. `version`: the `hello` had another protocol `v` (plugin and server are from different releases). `busy`: too many wrong passwords were tried on the server lately, so password checks pause for everyone for a while (the server never reads client addresses, so the limit can't be per client); try again later |
+| `restart` | (none) | The server is shutting down with its rooms saved (`STREMIOSYNC_STATE_FILE`) and will be back shortly; the connection then closes. Reconnect with the same `id` and room code: the room, its state and every member's slot are kept for 60 s after the server is back. The plugin retries about once a second for a minute and shows that the server is restarting |
 
 ## Presence
 

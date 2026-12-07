@@ -1041,7 +1041,9 @@
         sess.slot = id;
         return id;
     }
-    let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lastFromServer = 0;
+    let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lastFromServer = 0, restartAt = 0;
+    // the server said it's restarting with the rooms saved: retry quickly for a minute
+    const restarting = () => restartAt && Clock.mono() - restartAt < 60000;
     const viaNostr = () => !!(S.session && S.session.nostr);
     // quick clock checks after (re)connecting
     function clockBurst() {
@@ -1052,7 +1054,8 @@
     }
     // backoff with jitter
     function scheduleReconnect() {
-        const delay = retries === 0 ? Math.random() * 250 : Math.min(10000, 1000 * 2 ** (retries - 1)) * (0.8 + Math.random() * 0.4);
+        const delay = restarting() ? 300 + Math.random() * 700
+            : retries === 0 ? Math.random() * 250 : Math.min(10000, 1000 * 2 ** (retries - 1)) * (0.8 + Math.random() * 0.4);
         retries++;
         clearTimeout(retryT);
         retryT = setTimeout(connect, delay);
@@ -1244,7 +1247,7 @@
                 S.needPass = false;
                 visit.key = null; visit.joined = false; visit.settled = false; // a new room: decided afresh on the next tick
                 positionedSeq = null; rdySent = null;
-                S.you = m.you; S.conn = "connected"; S.connMsg = ""; retries = 0;
+                S.you = m.you; S.conn = "connected"; S.connMsg = ""; retries = 0; restartAt = 0;
                 roomRv = -1; roomPending = []; roomGapSince = 0; resyncAt = 0;
                 if (S.session) S.session.code = m.room;
                 settings.lastCode = m.room;
@@ -1276,6 +1279,7 @@
                 break;
             }
             case "denied": toast(m.msg || "Only the host controls playback", true); break;
+            case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
             case "error":
                 if (m.code === "password" && S.session) {
                     const had = !!passKeyFor(S.session.url);
@@ -3507,8 +3511,9 @@ ${SERVERS_CSS}
         }
         if (v !== "room") return;
         const sess = S.session || {};
-        setHTML(root.getElementById("conn"), S.conn === "reconnecting"
-            ? `<div class="banner" style="margin:0 0 14px">Connection lost, reconnecting to ${esc(sess.nostr ? (sess.relays || []).map(hostOf).join(", ") : sess.label)}…</div>` : "");
+        setHTML(root.getElementById("conn"), S.conn !== "reconnecting" ? ""
+            : restarting() ? `<div class="banner" style="margin:0 0 14px">${esc(sess.label)} is restarting, back in a moment…</div>`
+            : `<div class="banner" style="margin:0 0 14px">Connection lost, reconnecting to ${esc(sess.nostr ? (sess.relays || []).map(hostOf).join(", ") : sess.label)}…</div>`);
 
         const rn = sess.nostr ? relayNow(sess) : null;
         const where = sess.nostr
