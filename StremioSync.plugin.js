@@ -2884,14 +2884,25 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 
     // --- UI
     // colours and motion follow Stremio's own styles and CSS variables
+    const EYE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+    const EYE_OFF = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>`;
     const SERVERS_CSS = `
 .ssv{display:flex;flex-direction:column;gap:8px;margin:4px 0 20px;color:var(--primary-foreground-color,#fff)}
 .ssv-row{border-radius:14px;background:rgba(255,255,255,.05);border:1px solid transparent;padding:10px 12px}
 .ssv-row.on{border-color:var(--primary-accent-color,var(--accent-color,rgb(123,91,245)))}
 .ssv-top{display:flex;align-items:center;gap:10px}
 .ssv-pick{all:unset;box-sizing:border-box;flex:none;width:18px;height:18px;border-radius:50%;border:2px solid rgba(255,255,255,.45);cursor:pointer}
+.ssv-row.locked .ssv-pick{opacity:.3;cursor:not-allowed}
+.ssv-row.locked .ssv-name{cursor:default}
+.ssv-row.locked .ssv-addr{opacity:.7}
+.ssv-row.nudge{animation:ssv-nudge .3s ease}
+@keyframes ssv-nudge{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+@media (prefers-reduced-motion:reduce){.ssv-row.nudge{animation:none}}
 .ssv-row.on .ssv-pick{border-color:var(--primary-accent-color,var(--accent-color,rgb(123,91,245)));background:radial-gradient(circle,var(--primary-accent-color,var(--accent-color,rgb(123,91,245))) 0 4px,transparent 5px)}
-.ssv-pick:focus-visible,.ssv-btn:focus-visible{outline:2px solid var(--primary-accent-color,rgb(123,91,245));outline-offset:2px}
+.ssv-eye{all:unset;box-sizing:border-box;flex:none;cursor:pointer;width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:rgba(255,255,255,.6)}
+.ssv-eye:hover{background:rgba(255,255,255,.1);color:#fff}
+.ssv-eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ssv-pick:focus-visible,.ssv-eye:focus-visible,.ssv-btn:focus-visible{outline:2px solid var(--primary-accent-color,rgb(123,91,245));outline-offset:2px}
 .ssv-name{flex:1;min-width:0;cursor:pointer}
 .ssv-addr{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ssv-sub{font-size:.85em;color:rgba(255,255,255,.55);margin-top:2px}.ssv-sub.err{color:#ff8a8a}
@@ -3427,17 +3438,20 @@ ${SERVERS_CSS}
         const rows = [{ addr: "", title: "Public Nostr relays", sub: "End-to-end encrypted, nothing to set up" }].concat(settings.servers.map((x) => ({ addr: x.addr })));
         return `<div class="ssv-note">Pick where new rooms go. Invites open their room wherever it is. A server that needs a password asks for it here, once. It's kept for that server and never sent: the plugin proves it.</div>` + rows.map((r) => {
             const on = (settings.server || "") === r.addr;
-            let sub = esc(r.sub || ""), bad = false, pass = "";
+            // a server can be picked once it's known to work: open, or with a password it accepted
+            let sub = esc(r.sub || ""), bad = false, pass = "", why = "";
             if (r.addr) {
                 const t = knownTarget(r.addr);
-                if (!t) { sub = "Checking…"; resolveTarget(r.addr).then(() => redrawServers(), () => redrawServers()); }
-                else if (t.err) { sub = esc(t.err); bad = true; }
+                if (!t) { sub = "Checking…"; why = "Still checking this server"; resolveTarget(r.addr).then(() => redrawServers(), () => redrawServers()); }
+                else if (t.err) { sub = esc(t.err); bad = true; why = "Can't be used: see below its name"; }
                 else if (t.nostr) sub = "Your Nostr relays, end-to-end encrypted";
                 else {
                     let st = serverTests.get(t.url);
                     if (!st || (st.at && Date.now() - st.at > 60000)) { retestServer(t.url, true); st = { state: "checking" }; }
-                    const field = (ph) => `<div class="ssv-pass"><input type="password" data-ssv-pass="${esc(t.url)}" data-label="${esc(t.label)}" autocomplete="new-password" spellcheck="false" placeholder="${ph}" aria-label="Password for ${esc(t.label)}"></div>`;
+                    const field = (ph) => `<div class="ssv-pass"><input type="password" data-ssv-pass="${esc(t.url)}" data-label="${esc(t.label)}" autocomplete="new-password" spellcheck="false" placeholder="${ph}" aria-label="Password for ${esc(t.label)}"><button type="button" class="ssv-eye" data-ssv="eye" aria-pressed="false" aria-label="Show password" title="Show password">${EYE}</button></div>`;
                     const forget = `<div class="ssv-pass"><button class="ssv-btn" data-ssv="forget" data-url="${esc(t.url)}">Forget the password</button></div>`;
+                    why = { open: "", ok: "", checking: "Still checking this server", needs: "Enter its password first", wrong: "Enter the right password first",
+                        busy: "Enter its password again in a minute" }[st.state] ?? "Can't be used: see below its name";
                     ({
                         checking: () => { sub = "StremioSync server · checking…"; },
                         open: () => { sub = "StremioSync server · no password needed"; },
@@ -3451,9 +3465,10 @@ ${SERVERS_CSS}
                     }[st.state] || (() => {}))();
                 }
             }
-            return `<div class="ssv-row${on ? " on" : ""}"><div class="ssv-top">`
-                + `<button class="ssv-pick" data-ssv="use" data-addr="${esc(r.addr)}" role="radio" aria-checked="${on}" title="Use for new rooms"></button>`
-                + `<div class="ssv-name" data-ssv="use" data-addr="${esc(r.addr)}"><div class="ssv-addr">${esc(r.title || r.addr)}</div><div class="ssv-sub${bad ? " err" : ""}">${sub}</div></div>`
+            const locked = !!why && !on;
+            return `<div class="ssv-row${on ? " on" : ""}${locked ? " locked" : ""}"><div class="ssv-top">`
+                + `<button class="ssv-pick" data-ssv="use" data-addr="${esc(r.addr)}" role="radio" aria-checked="${on}"${locked ? ` aria-disabled="true"` : ""} title="${locked ? esc(why) : "Use for new rooms"}"></button>`
+                + `<div class="ssv-name" data-ssv="use" data-addr="${esc(r.addr)}"${locked ? ` title="${esc(why)}"` : ""}><div class="ssv-addr">${esc(r.title || r.addr)}</div><div class="ssv-sub${bad ? " err" : ""}">${sub}</div></div>`
                 + (r.addr ? `<button class="ssv-btn" data-ssv="remove" data-addr="${esc(r.addr)}">Remove</button>` : "")
                 + `</div>${pass}</div>`;
         }).join("") + `<div class="ssv-add"><input data-ssv-new placeholder="Add a server, or wss:// relays" spellcheck="false" autocomplete="off"><button class="ssv-btn" data-ssv="add">Add</button></div>`;
@@ -3468,7 +3483,27 @@ ${SERVERS_CSS}
             if (!b || !box.contains(b)) return;
             e.preventDefault(); e.stopPropagation();
             const act = b.dataset.ssv;
-            if (act === "use") useServer(b.dataset.addr);
+            if (act === "eye") {
+                const f = b.parentElement.querySelector("input"), show = f.type === "password";
+                f.type = show ? "text" : "password";
+                b.setAttribute("aria-pressed", String(show));
+                b.title = show ? "Hide password" : "Show password";
+                b.setAttribute("aria-label", b.title);
+                b.innerHTML = show ? EYE_OFF : EYE;
+                f.focus();
+                return;
+            }
+            if (act === "use") {
+                const row = b.closest(".ssv-row");
+                // not usable yet: point at what's needed instead
+                if (row && row.classList.contains("locked")) {
+                    const f = row.querySelector("[data-ssv-pass]");
+                    if (f) f.focus();
+                    row.classList.remove("nudge"); void row.offsetWidth; row.classList.add("nudge");
+                    return;
+                }
+                useServer(b.dataset.addr);
+            }
             else if (act === "remove") { removeServer(b.dataset.addr); redrawServers(); }
             else if (act === "forget") forgetPassword(b.dataset.url).then(() => note("a saved server password was forgotten"));
             else if (act === "add") addTyped(box);
