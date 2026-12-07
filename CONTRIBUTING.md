@@ -7,6 +7,6 @@ Issues and PRs are welcome.
 - **Changing the wire format?** Bump the protocol version (`PROTO` in the plugin, `PROTO_VERSION` in the [server](https://github.com/t6fb3m59/stremiosync-server)), update [docs/protocol.md](docs/protocol.md), and change the server to match.
 - Never send stream links or add-on addresses anywhere: with debrid, they contain the account's API key.
 
-Please test on a real Stremio Enhanced install, with both the built-in player and the built-in mpv, and with a Nostr room and a server room, before tagging a release.
+Test your change on a real Stremio Enhanced install: with the built-in player and the built-in mpv, in a Nostr room and a server room.
 
 By contributing, you agree that your contributions are licensed under the [GNU AGPL v3 or later](LICENSE), like the rest of the project.
