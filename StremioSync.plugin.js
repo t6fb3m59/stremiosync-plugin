@@ -349,9 +349,11 @@
             ws.onerror = ws.onclose = () => finish({ state: "unreachable" });
         });
     }
-    const serverTests = new Map(); // url -> { state, at } or { state: "checking" }
-    function retestServer(url, quiet) {
-        serverTests.set(url, { state: "checking" });
+    const serverTests = new Map(); // url -> { state, at } or { state: "checking", was }
+    // `was`: the row keeps showing the last result while checking, so nothing flashes
+    function retestServer(url, quiet, expect) {
+        const prev = serverTests.get(url);
+        serverTests.set(url, { state: "checking", was: expect || (prev && (prev.was || prev.state)) });
         if (!quiet) redrawServers();
         return testServer(url).then((r) => { serverTests.set(url, Object.assign(r, { at: Date.now() })); redrawServers(); return r; });
     }
@@ -368,7 +370,7 @@
         delete settings.passwords[url];
         delete settings.passKeys[url];
         save();
-        return quiet ? Promise.resolve() : retestServer(url);
+        return quiet ? Promise.resolve() : retestServer(url, false, "needs");
     }
     const settingsPlace = () => (seAPI && !prefsInPanel ? "Settings → Plugins → StremioSync → Servers" : "⚙ Settings → Servers");
     // the menu never asks: point to where passwords are set
@@ -2896,6 +2898,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 .ssv-row.locked .ssv-name{cursor:default}
 .ssv-row.locked .ssv-addr{opacity:.7}
 .ssv-row.nudge{animation:ssv-nudge .3s ease}
+.ssv-row.checking .ssv-sub{opacity:.5;transition:opacity .2s}
 @keyframes ssv-nudge{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 @media (prefers-reduced-motion:reduce){.ssv-row.nudge{animation:none}}
 .ssv-row.on .ssv-pick{border-color:var(--primary-accent-color,var(--accent-color,rgb(123,91,245)));background:radial-gradient(circle,var(--primary-accent-color,var(--accent-color,rgb(123,91,245))) 0 4px,transparent 5px)}
@@ -3439,7 +3442,7 @@ ${SERVERS_CSS}
         return `<div class="ssv-note">Pick where new rooms go. Invites open their room wherever it is. A server that needs a password asks for it here, once. It's kept for that server and never sent: the plugin proves it.</div>` + rows.map((r) => {
             const on = (settings.server || "") === r.addr;
             // a server can be picked once it's known to work: open, or with a password it accepted
-            let sub = esc(r.sub || ""), bad = false, pass = "", why = "";
+            let sub = esc(r.sub || ""), bad = false, pass = "", why = "", checking = false;
             if (r.addr) {
                 const t = knownTarget(r.addr);
                 if (!t) { sub = "Checking…"; why = "Still checking this server"; resolveTarget(r.addr).then(() => redrawServers(), () => redrawServers()); }
@@ -3447,7 +3450,7 @@ ${SERVERS_CSS}
                 else if (t.nostr) sub = "Your Nostr relays, end-to-end encrypted";
                 else {
                     let st = serverTests.get(t.url);
-                    if (!st || (st.at && Date.now() - st.at > 60000)) { retestServer(t.url, true); st = { state: "checking" }; }
+                    if (!st || (st.at && Date.now() - st.at > 60000)) { retestServer(t.url, true); st = serverTests.get(t.url); }
                     const field = (ph) => `<div class="ssv-pass"><input type="password" data-ssv-pass="${esc(t.url)}" data-label="${esc(t.label)}" autocomplete="new-password" spellcheck="false" placeholder="${ph}" aria-label="Password for ${esc(t.label)}"><button type="button" class="ssv-eye" data-ssv="eye" aria-pressed="false" aria-label="Show password" title="Show password">${EYE}</button></div>`;
                     const forget = `<div class="ssv-pass"><button class="ssv-btn" data-ssv="forget" data-url="${esc(t.url)}">Forget the password</button></div>`;
                     why = { open: "", ok: "", checking: "Still checking this server", needs: "Enter its password first", wrong: "Enter the right password first",
@@ -3462,11 +3465,12 @@ ${SERVERS_CSS}
                         version: () => { sub = "Runs a different StremioSync release: update the plugin or the server"; bad = true; },
                         unsound: () => { sub = "Doesn't log in safely: not trusted"; bad = true; },
                         unreachable: () => { sub = "Can't reach it over wss://: check the address and its HTTPS certificate"; bad = true; },
-                    }[st.state] || (() => {}))();
+                    }[st.state === "checking" && st.was ? st.was : st.state] || (() => {}))();
+                    checking = st.state === "checking";
                 }
             }
             const locked = !!why && !on;
-            return `<div class="ssv-row${on ? " on" : ""}${locked ? " locked" : ""}"><div class="ssv-top">`
+            return `<div class="ssv-row${on ? " on" : ""}${locked ? " locked" : ""}${checking ? " checking" : ""}"><div class="ssv-top">`
                 + `<button class="ssv-pick" data-ssv="use" data-addr="${esc(r.addr)}" role="radio" aria-checked="${on}"${locked ? ` aria-disabled="true"` : ""} title="${locked ? esc(why) : "Use for new rooms"}"></button>`
                 + `<div class="ssv-name" data-ssv="use" data-addr="${esc(r.addr)}"${locked ? ` title="${esc(why)}"` : ""}><div class="ssv-addr">${esc(r.title || r.addr)}</div><div class="ssv-sub${bad ? " err" : ""}">${sub}</div></div>`
                 + (r.addr ? `<button class="ssv-btn" data-ssv="remove" data-addr="${esc(r.addr)}">Remove</button>` : "")
