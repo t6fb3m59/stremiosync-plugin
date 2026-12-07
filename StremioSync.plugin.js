@@ -3519,7 +3519,13 @@ ${SERVERS_CSS}
             if (e.target.matches("[data-ssv-new]")) { e.preventDefault(); addTyped(box); }
             else if (e.target.matches("[data-ssv-pass]")) { e.preventDefault(); savePass(e.target); }
         });
-        box.addEventListener("change", (e) => { if (e.target.matches("[data-ssv-pass]")) savePass(e.target); });
+        // the eye keeps the cursor in the field, and moving to it isn't leaving the field
+        box.addEventListener("mousedown", (e) => { if (e.target.closest(".ssv-eye")) e.preventDefault(); });
+        box.addEventListener("focusout", (e) => {
+            if (!e.target.matches("[data-ssv-pass]")) return;
+            if (e.relatedTarget && e.relatedTarget.parentElement === e.target.parentElement) return;
+            savePass(e.target);
+        });
         // keep Stremio's shortcuts out of these inputs
         ["keydown", "keyup", "keypress"].forEach((ev) => box.addEventListener(ev, (e) => { if (e.target && e.target.tagName === "INPUT") e.stopPropagation(); }));
     }
