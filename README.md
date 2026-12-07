@@ -1,4 +1,4 @@
-# StremioSync
+<h1><img src="docs/logo/logo.svg" width="48" align="absmiddle" alt=""> StremioSync</h1>
 
 [![CI](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml)
 [![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="7 7 50 50" fill="none">
+  <title>StremioSync</title>
+  <path d="M11 24H53M11 40H53" stroke="#fff" stroke-opacity=".3" stroke-width="7" stroke-linecap="round"/>
+  <path d="M11 24H36" stroke="#7b5bf5" stroke-width="7" stroke-linecap="round"/>
+  <path d="M22 40H36" stroke="#f6c700" stroke-width="7" stroke-linecap="round"/>
+  <path d="M38 12V52" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+</svg>
