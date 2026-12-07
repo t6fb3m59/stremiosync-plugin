@@ -2608,7 +2608,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         waitShown = waitShown.filter((w) => !w.done || now - w.done < 650);
         const people = waitShown.map((w) => {
             const m = members.find((x) => x.id === w.id) || { id: w.id, name: "?" };
-            return `<div class="wp${w.done ? " done" : ""}" title="${esc(m.id === S.you ? "You" : m.name)}"><div class="av" style="background:${colorFor(m.id)}33;color:${colorFor(m.id)}">${esc((m.name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(m.avatar))}" alt=""></div><span class="wp-check">✓</span></div>`;
+            return `<div class="wp${w.done ? " done" : ""}" title="${esc(m.id === S.you ? "You" : m.name)}"><div class="av" style="background:${colorFor(m.id)}33;color:${colorFor(m.id)}">${esc((m.name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(m.avatar))}" alt=""></div><span class="wp-check">${ICON.check}</span></div>`;
         }).join("");
         // time until the room starts without them (none while catching up)
         let left = "", frac = -1;
@@ -2889,6 +2889,15 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     // --- UI
     // colours and motion follow Stremio's own styles and CSS variables
     const EYE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+    const svg = (d) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+    const ICON = {
+        check: svg(`<path d="M5 12.5l4.5 4.5L19 7.5"/>`),
+        play: svg(`<path d="M7 4.5v15l12.5-7.5z"/>`),
+        pause: svg(`<path d="M8 5v14M16 5v14"/>`),
+        away: svg(`<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>`),
+        same: svg(`<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 14l2 2 4-4"/>`),
+        other: svg(`<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M10 12l4 4M14 12l-4 4"/>`),
+    };
     const EYE_OFF = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>`;
     const SERVERS_CSS = `
 .ssv{display:flex;flex-direction:column;gap:8px;margin:4px 0 20px;color:var(--primary-foreground-color,#fff)}
@@ -2900,7 +2909,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 .ssv-row.locked .ssv-name{cursor:default}
 .ssv-row.locked .ssv-addr{opacity:.7}
 .ssv-row.nudge{animation:ssv-nudge .3s ease}
-.ssv-row.checking .ssv-sub{opacity:.5;transition:opacity .2s}
+.ssv-row.checking .ssv-st{opacity:.5}
 @keyframes ssv-nudge{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 @media (prefers-reduced-motion:reduce){.ssv-row.nudge{animation:none}}
 .ssv-row.on .ssv-pick{border-color:var(--primary-accent-color,var(--accent-color,rgb(123,91,245)));background:radial-gradient(circle,var(--primary-accent-color,var(--accent-color,rgb(123,91,245))) 0 4px,transparent 5px)}
@@ -2910,7 +2919,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 .ssv-pick:focus-visible,.ssv-eye:focus-visible,.ssv-btn:focus-visible{outline:2px solid var(--primary-accent-color,rgb(123,91,245));outline-offset:2px}
 .ssv-name{flex:1;min-width:0;cursor:pointer}
 .ssv-addr{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ssv-sub{font-size:.85em;color:rgba(255,255,255,.55);margin-top:2px}.ssv-sub.err{color:#ff8a8a}
+.ssv-sub{font-size:.85em;color:rgba(255,255,255,.55);margin-top:2px}
+.ssv-kind{display:inline-block;font-size:.85em;line-height:1.5;padding:0 7px;margin-right:7px;border-radius:999px;background:rgba(255,255,255,.08);color:rgba(255,255,255,.7)}.ssv-sub.err{color:#ff8a8a}
 .ssv-btn{all:unset;box-sizing:border-box;flex:none;cursor:pointer;height:32px;padding:0 12px;border-radius:16px;background:rgba(255,255,255,.08);font-size:.9em;display:inline-flex;align-items:center}
 .ssv-btn:hover{background:rgba(255,255,255,.15)}
 .ssv-pass{display:flex;gap:8px;align-items:center;margin-top:10px;padding-left:28px}
@@ -2982,6 +2992,8 @@ select option{background:var(--ss-modal)}
 .code-line .code{font-family:ui-monospace,Consolas,monospace;color:var(--ss-dim);letter-spacing:1px;user-select:text}
 .muted{color:var(--ss-dim);font-size:12.5px}
 .note{color:var(--ss-dim);font-size:12px;margin-top:10px;line-height:1.45}.note b{color:var(--ss-fg);font-weight:600}
+.ic{width:1.15em;height:1.15em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.note.how{margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}.how .bit{display:inline-flex;align-items:center;gap:4px}
 .addr{display:flex;align-items:center;gap:8px}
 .copy{border:0;background:var(--ss-surface);color:var(--ss-fg);border-radius:var(--ss-radius);height:40px;padding:0 14px;cursor:pointer;font-size:12.5px;font-weight:600;white-space:nowrap;flex:none;transition:background-color var(--ss-ease)}
 .addr input{flex:1;min-width:0}.copy:hover{background:var(--ss-line)}
@@ -3042,6 +3054,7 @@ ${SERVERS_CSS}
 .wp .av{width:34px;height:34px;box-shadow:0 0 0 2px color-mix(in srgb,var(--ss-accent) 70%,transparent);animation:breathe 2.2s ease-in-out infinite}
 .wp-check{position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;border-radius:50%;display:none;place-items:center;font-size:10px;font-weight:800;
  background:var(--ss-action);color:#fff;box-shadow:0 0 0 2px var(--ss-modal)}
+.wp-check .ic{width:11px;height:11px;stroke-width:3.5}
 .wp.done{animation:wpout 600ms ease forwards}.wp.done .wp-check{display:grid}.wp.done .av{animation:none;box-shadow:0 0 0 2px var(--ss-action)}
 @keyframes wpout{0%,55%{opacity:1;width:34px;margin-left:0;transform:none}100%{opacity:0;width:0;margin-left:-10px;transform:scale(.6)}}
 @keyframes breathe{0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--ss-accent) 70%,transparent)}50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--ss-accent) 22%,transparent)}}
@@ -3270,7 +3283,7 @@ ${SERVERS_CSS}
     }
 
     let copied = { text: null, until: 0 };
-    const copyLabel = (text, label) => copied.text === text && Date.now() < copied.until ? "Copied ✓" : label;
+    const copyLabel = (text, label) => copied.text === text && Date.now() < copied.until ? "Copied" : label;
     function copy(text) {
         const done = () => { copied = { text, until: Date.now() + 1500 }; render(); setTimeout(render, 1600); };
         if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
@@ -3451,6 +3464,7 @@ ${SERVERS_CSS}
                 else if (t.err) { sub = esc(t.err); bad = true; why = "Can't be used: see below its name"; }
                 else if (t.nostr) sub = "Your Nostr relays, end-to-end encrypted";
                 else {
+                    const kind = `<span class="ssv-kind">StremioSync server</span>`;
                     let st = serverTests.get(t.url);
                     if (!st || (st.at && Date.now() - st.at > 60000)) { retestServer(t.url, true); st = serverTests.get(t.url); }
                     const field = (ph) => `<div class="ssv-pass"><input type="password" data-ssv-pass="${esc(t.url)}" data-label="${esc(t.label)}" autocomplete="new-password" spellcheck="false" placeholder="${ph}" aria-label="Password for ${esc(t.label)}"><button type="button" class="ssv-eye" data-ssv="eye" aria-pressed="false" aria-label="Show password" title="Show password">${EYE}</button></div>`;
@@ -3458,17 +3472,19 @@ ${SERVERS_CSS}
                     why = { open: "", ok: "", checking: "Still checking this server", needs: "Enter its password first", wrong: "Enter the right password first",
                         busy: "Enter its password again in a minute" }[st.state] ?? "Can't be used: see below its name";
                     ({
-                        checking: () => { sub = "StremioSync server · checking…"; },
-                        open: () => { sub = "StremioSync server · no password needed"; },
-                        ok: () => { sub = "StremioSync server · password saved ✓"; pass = forget; },
-                        needs: () => { sub = "StremioSync server · needs a password"; pass = field("Password"); },
-                        wrong: () => { sub = "That password didn't work"; bad = true; pass = field("Password"); },
-                        busy: () => { sub = "Too many wrong passwords were tried on this server: try again in a minute"; bad = true; pass = field("Password"); },
-                        version: () => { sub = "Runs a different StremioSync release: update the plugin or the server"; bad = true; },
-                        unsound: () => { sub = "Doesn't log in safely: not trusted"; bad = true; },
+                        checking: () => { sub = kind + "Checking…"; },
+                        open: () => { sub = kind + "No password needed"; },
+                        ok: () => { sub = kind + "Password saved"; pass = forget; },
+                        needs: () => { sub = kind + "Needs a password"; pass = field("Password"); },
+                        wrong: () => { sub = kind + "That password didn't work"; bad = true; pass = field("Password"); },
+                        busy: () => { sub = kind + "Too many wrong passwords were tried on this server: try again in a minute"; bad = true; pass = field("Password"); },
+                        version: () => { sub = kind + "Runs a different StremioSync release: update the plugin or the server"; bad = true; },
+                        unsound: () => { sub = kind + "Doesn't log in safely: not trusted"; bad = true; },
                         unreachable: () => { sub = "Can't reach it over wss://: check the address and its HTTPS certificate"; bad = true; },
                     }[st.state === "checking" && st.was ? st.was : st.state] || (() => {}))();
                     checking = st.state === "checking";
+                    const tagged = sub.startsWith(kind);
+                    sub = (tagged ? kind : "") + `<span class="ssv-st">${tagged ? sub.slice(kind.length) : sub}</span>`;
                 }
             }
             const locked = !!why && !on;
@@ -3711,17 +3727,21 @@ ${SERVERS_CSS}
             how = isHost() ? "Open any title: everyone else will follow." : "Waiting for the host to pick something…";
         } else {
             what = `<div class="now" title="${esc(rm.title)}">${esc(rm.title || rm.key)}</div>`;
-            how = S.rs ? (S.rs.hold ? (S.rs.catchup ? "Waiting for someone to catch up at " : "Waiting for everyone to load at ") : S.rs.paused ? "Paused at " : "Playing · ") + fmt(expectedPos(Clock.mono())) : "";
-            if (host && !host.inPlayer && host.id !== S.you) how += (how ? " · " : "") + "the host isn't watching";
+            const bit = (icon, tip, text = "") => `<span class="bit" title="${tip}" aria-label="${tip}">${icon}${esc(text)}</span>`;
+            const at = S.rs ? fmt(expectedPos(Clock.mono())) : "";
+            const bits = !S.rs ? [] : S.rs.hold ? [`<span>${S.rs.catchup ? "Waiting for someone to catch up at " : "Waiting for everyone to load at "}${esc(at)}</span>`]
+                : [S.rs.paused ? bit(ICON.pause, "Paused", at) : bit(ICON.play, "Playing", at)];
+            if (host && !host.inPlayer && host.id !== S.you) bits.push(bit(ICON.away, "The host isn't watching"));
             const same = sameFileAsHost();
-            if (same !== null) how += (how ? " · " : "") + (same ? "same file as the host" : "a different file from the host's");
+            if (same !== null) bits.push(same ? bit(ICON.same, "You're playing the same file as the host") : bit(ICON.other, "You're playing a different file from the host's"));
+            how = bits.join("");
         }
         let open = rm && titlePage(rm.key) && mediaKey() !== rm.key && !onTitlePage(rm.key)
             ? `<button class="btn" data-a="open" title="Opens it in your Stremio and plays it from your own sources">${isHost() ? "Back to the room's title" : "Open host's title"}</button>` : "";
         if (S.rs && S.rs.hold && canControl() && ((S.room && S.room.waiting) || []).length)
             open += `<button class="btn ghost" data-a="go" title="Start playing now; whoever is still loading catches up">Start now</button>`;
         setHTML(root.getElementById("nowTitle"), what);
-        setHTML(root.getElementById("nowHow"), how ? `<div class="note" style="margin-top:4px">${esc(how)}</div>` : "");
+        setHTML(root.getElementById("nowHow"), how ? `<div class="note how">${how.startsWith("<") ? how : esc(how)}</div>` : "");
         setHTML(root.getElementById("nowWhere"), where);
         setHTML(root.getElementById("nowOpen"), open);
 
