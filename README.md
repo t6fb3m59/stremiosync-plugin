@@ -7,6 +7,8 @@ Watch Stremio together. StremioSync is a [Stremio Enhanced](https://github.com/R
 
 No accounts and nothing to host: by default the host's Stremio runs the room, and everyone talks to it through public [Nostr](https://nostr.com) relays, end-to-end encrypted. If you'd rather not depend on public relays, run the small self-hosted [StremioSync server](https://github.com/t6fb3m59/stremiosync-server) instead.
 
+> **Early days:** StremioSync is new and still has bugs. If something goes wrong, please [open an issue](https://github.com/t6fb3m59/stremiosync-plugin/issues); pull requests are very welcome too.
+
 <p align="center">
   <img src="docs/screenshot-join.png" width="49%" alt="The Watch together menu in Stremio's top bar, creating a room">
   <img src="docs/screenshot-room.png" width="49%" alt="In the player: the room menu, and the gap to the room next to its button">
