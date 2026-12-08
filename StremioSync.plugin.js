@@ -1830,13 +1830,20 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             try { firstMark.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* ignore */ }
         }
         if (!pick || pick.done || pick.key !== rm.key) return;
+        // Stremio's loading line under the sources: hidden once every add-on has answered (trusted once it has shown loading)
+        if (document.querySelector('[class*="loading-line"][aria-hidden="false"]')) pick.sawLoading = true;
+        if (!pick.answeredAt && (pick.sawLoading || links.length) && document.querySelector('[class*="loading-line"][aria-hidden="true"]')) {
+            pick.answeredAt = Date.now();
+            note("title page: all your add-ons have answered");
+        }
         const first = links.find((a) => a.hasAttribute("data-stremiosync-match"));
+        const gaveUp = pick.answeredAt ? Date.now() - pick.answeredAt > 1000 : pick.firstLinkAt && Date.now() - pick.firstLinkAt > 10000;
         if (first) {
             pick.done = true;
             note("playing your source with the host's file");
             toast("Playing the host's file from your sources");
             first.click();
-        } else if (pick.firstLinkAt && Date.now() - pick.firstLinkAt > 10000) {
+        } else if (gaveUp) {
             pick.done = true;
             note("none of your sources has the host's file");
             const all = document.querySelectorAll('a[href^="#/player/"]').length;
