@@ -214,7 +214,7 @@
     })();
     // invite links open this page, which hands the token to Stremio; the part after # never reaches the server
     const INVITE_PAGE = "https://t6fb3m59.github.io/stremiosync/#";
-    const INVITE_TEXT = "Join my Stremio watch party: ";
+    const INVITE_TEXT = "Join my Stremio watch party:";
     const INVITE_LINES = [
         "Hope you brought popcorn.",
         "Snacks are on you.",
@@ -317,6 +317,22 @@
         "Subtitles on, phones off.",
         "Ready when you are.",
     ];
+    // a server's own invite text and lines; anything missing or not text keeps ours
+    function inviteFrom(o) {
+        if (!o || typeof o !== "object") return null;
+        const cut = (x) => String(x).trim().slice(0, 100);
+        return {
+            text: typeof o.text === "string" ? cut(o.text) : null,
+            lines: Array.isArray(o.lines) ? o.lines.filter((l) => typeof l === "string").map(cut).filter(Boolean).slice(0, 1000) : null,
+        };
+    }
+    // the text before the link and the line after it, either possibly empty
+    function inviteMessage(sess) {
+        const own = sess.invite || {};
+        const text = own.text != null ? own.text : INVITE_TEXT, lines = own.lines || INVITE_LINES;
+        if (sess.line === undefined) sess.line = lines.length ? lines[Math.floor(Math.random() * lines.length)] : "";
+        return { text, line: sess.line };
+    }
     const makeInvite = (sess, code) => Token.pack(sess, code) || legacyInvite(sess, code);
     const hostOf = (u) => { try { return new URL(u).host; } catch (e) { return String(u); } };
     // the relay that delivers first most often
@@ -1569,6 +1585,8 @@
                 roomRv = -1; roomPending = []; roomGapSince = 0; resyncAt = 0;
                 // a server knows rooms only by their tag; Nostr rooms say their code
                 if (S.session) { if (viaNostr()) S.session.code = m.room; S.session.create = false; }
+                // a server can say what its invites say
+                if (S.session && !viaNostr()) S.session.invite = inviteFrom(m.invite);
                 settings.lastCode = roomCode();
                 if (S.session) settings.active = Object.assign({}, S.session, { create: false, at: Date.now() });
                 // remember servers joined by invite
@@ -4058,8 +4076,9 @@ ${SERVERS_CSS}
         const code = roomCode();
         const invite = makeInvite(sess, code), link = INVITE_PAGE + invite;
         // one line per room, so the text holds still between renders
-        if (!sess.line) sess.line = INVITE_LINES[Math.floor(Math.random() * INVITE_LINES.length)];
-        const text = INVITE_TEXT + link + " " + sess.line, html = esc(INVITE_TEXT) + `<a href="${esc(link)}">${esc(invite)}</a>. ` + esc(sess.line);
+        const msg = inviteMessage(sess);
+        const text = [msg.text, link].filter(Boolean).join(" ") + (msg.line ? "\n" + msg.line : "");
+        const html = [msg.text && esc(msg.text), `<a href="${esc(link)}">${esc(invite)}</a>`].filter(Boolean).join(" ") + (msg.line ? "<br>" + esc(msg.line) : "");
         setHTML(root.getElementById("share"), `<div class="card invite">
             <div class="invite-acts"><button class="btn" data-copy="${esc(text)}" data-html="${esc(html)}">${copyLabel(text, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
             <div class="code-line"><span>Room code</span>${settings.hideCode ? `<span class="code hid" role="img" aria-label="Room code hidden" title="Hidden. Copy invite still works."><span aria-hidden="true">${decoyCode()}</span></span>` : `<span class="code">${esc(Nostr.showCode(code))}</span>`}</div></div>`);
