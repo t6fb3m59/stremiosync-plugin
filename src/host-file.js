@@ -1,25 +1,10 @@
     // --- the host's file
     // identified by torrent hash, OpenSubtitles hash, or filename + size; only HMAC fingerprints (keyed by the room code) are sent
-    function inflateStored(b) {
-        const parts = []; let i = 2, n = 0;
-        for (;;) {
-            if (i + 5 > b.length || ((b[i] >> 1) & 3) !== 0) throw new Error("not stored");
-            const last = b[i] & 1, len = b[i + 1] | (b[i + 2] << 8);
-            parts.push(b.subarray(i + 5, i + 5 + len)); n += len; i += 5 + len;
-            if (last) break;
-        }
-        const out = new Uint8Array(n); let o = 0;
-        for (const p of parts) { out.set(p, o); o += p.length; }
-        return new TextDecoder().decode(out);
-    }
     async function decodeStream(seg) {
         try {
             const bin = Uint8Array.from(atob(decodeURIComponentSafe(seg)), (c) => c.charCodeAt(0));
-            let text;
-            try { text = inflateStored(bin); } catch (e) {
-                if (typeof DecompressionStream !== "function") return null;
-                text = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("deflate"))).text();
-            }
+            if (typeof DecompressionStream !== "function") return null;
+            const text = await new Response(new Response(bin).body.pipeThrough(new DecompressionStream("deflate"))).text();
             const st = JSON.parse(text);
             return st && typeof st === "object" ? st : null;
         } catch (e) { return null; }
