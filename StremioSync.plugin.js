@@ -722,7 +722,7 @@
             const build = () => ({
                 code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
                 members: [...R.members.values()].sort((a, b) => a.order - b.order).map((m) => {
-                    const e = { id: m.id, name: m.name, host: m.id === R.host, inPlayer: m.inPlayer, pick: !!m.picking, paused: m.paused, buf: m.buf, same: !!m.key && m.key === R.media.key };
+                    const e = { id: m.id, name: m.name, host: m.id === R.host, inPlayer: m.inPlayer, pick: !!m.picking, cant: !!m.cant, paused: m.paused, buf: m.buf, same: !!m.key && m.key === R.media.key };
                     if (finite(m.drift)) e.drift = shownDrift(m.drift);
                     if (m.avatar !== undefined) e.avatar = m.avatar;
                     return e;
@@ -789,7 +789,7 @@
                 if (arrived && !readyNow && !R.state.paused) m.driftSeq = -1;
                 if (arrived && !readyNow) holdForNewcomer(m.name, now);
                 // latecomers to a hold are waited for too
-                if (R.hold && !R.hold.catchup && (m.picking || w) && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
+                if (R.hold && !R.hold.catchup && (m.picking || w) && !m.cant && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
                 checkHold(now);
             }
             // "wait for everyone": hold until all players have loaded (alone: always, for your own player)
@@ -800,7 +800,7 @@
                 const sameSpot = !fresh && Math.abs(pos - expected(old, now)) < 1;
                 // members already loaded at this spot (by a status since the last jump) aren't waited for
                 const loadedHere = (m) => m.readySeq === old.seq || (m.driftSeq >= R.movedSeq && finite(m.drift) && Math.abs(m.drift) < 1 && !m.buf);
-                const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer : m.watching)) && !(sameSpot && loadedHere(m)))
+                const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
                 const others = R.members.size > 1;
                 if (!waiting.length && !(fresh && others)) return false;
@@ -820,7 +820,7 @@
             function checkHold(now) {
                 if (!R.hold) return;
                 const before = R.hold.waiting.length;
-                R.hold.waiting = R.hold.waiting.filter((id) => { const m = R.members.get(id); return !!(m && (m.inPlayer || m.picking) && m.readySeq !== R.state.seq); });
+                R.hold.waiting = R.hold.waiting.filter((id) => { const m = R.members.get(id); return !!(m && (m.inPlayer || m.picking) && !m.cant && m.readySeq !== R.state.seq); });
                 if (R.hold.waiting.length !== before) dirty = true;
                 const picking = R.hold.waiting.some((id) => { const m = R.members.get(id); return !!(m && m.picking); });
                 const limit = R.hold.catchup ? Infinity : picking ? T.holdPickMax : T.holdMax;
@@ -922,7 +922,7 @@
                     case "status":
                         clockCheck(pub, m.c, now);
                         if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
-                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.paused = !!m.paused; mem.buf = !!m.buf;
+                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.paused = !!m.paused; mem.buf = !!m.buf;
                         mem.drift = m.inPlayer && mem.key && mem.key === R.media.key && finite(m.pos) ? clampPos(m.pos) - expected(R.state, at) : undefined;
                         mem.driftSeq = R.state.seq;
                         if (watchingNow(mem) && finite(m.dur) && m.dur > 0) mem.dur = clampPos(m.dur);
@@ -1668,7 +1668,7 @@
 
     // on the room's title page: mark sources with the host's file, and auto-play the first one
     let pick = null;
-    let cantOpen = null; // { key, msg }: the room's title your add-ons don't know
+    let cantOpen = null; // { key }: the room's title your add-ons can't open
     let page = null;
     let arrivedFromRoom = null;
 
@@ -1859,17 +1859,15 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             hideCover("none of your sources has the host's file");
         }
     }
-    function titleUnknown(key) {
-        const id = decodeURIComponentSafe(key.split("/")[1] || ""), kind = id.includes(":") ? id.split(":")[0] : "";
-        const named = kind === "kitsu" ? "Kitsu" : kind;
-        cantOpen = { key, msg: "None of your add-ons knows this title" + (named ? " (a " + named + " title)" : "") + ", so your Stremio can't play it with the room. "
-            + "Install " + (kind === "kitsu" ? "the Anime Kitsu add-on" : "an add-on that knows it") + ", then open the title again." };
-        note("title page: none of your add-ons knows the room's title → the room no longer waits for you");
+    // none of your add-ons can show the room's title: you stay where you are, the room doesn't wait, the panel says why
+    function titleUnknown(key, byAddons) {
+        cantOpen = { key, byAddons, checked: Date.now() };
+        note("none of your add-ons can open the room's title → staying here; the room doesn't wait for you");
         if (pick) pick.done = true;
-        hideCover("none of your add-ons knows this title");
-        toast("You can't open the room's title: see Watch Together", true);
+        hideCover("none of your add-ons can open this title");
+        lastStatus = 0;
         if (uiBuilt && !S.open) toggle();
-        render();
+        else { lastView = ""; render(); }
     }
     setInterval(scanSources, 400);
     function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
@@ -2180,9 +2178,38 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (mediaKey() === key || onTitlePage(key)) return;
         openTitle(key);
     }
+    // whether any of your add-ons can show this title, as Stremio decides for its title page; null when it can't be told
+    async function addonsKnow(key) {
+        try {
+            // Stremio Web's core, as window.core (window.services.core.transport in some builds)
+            const core = window.core && typeof window.core.getState === "function" ? window.core
+                : window.services && window.services.core && window.services.core.transport;
+            if (!core || typeof core.getState !== "function") return null;
+            const ctx = await core.getState("ctx");
+            const addons = ctx && ctx.profile && ctx.profile.addons;
+            if (!Array.isArray(addons)) return null;
+            const type = key.split("/")[0], id = decodeURIComponentSafe(key.split("/")[1] || "");
+            const fits = (types, prefixes) => Array.isArray(types) && types.includes(type) && (!Array.isArray(prefixes) || prefixes.some((x) => id.startsWith(x)));
+            return addons.some((a) => {
+                const m = a && a.manifest;
+                return !!m && Array.isArray(m.resources) && m.resources.some((r) => r === "meta" ? fits(m.types, m.idPrefixes)
+                    : !!r && r.name === "meta" && fits(r.types || m.types, r.idPrefixes || m.idPrefixes));
+            });
+        } catch (e) { return null; }
+    }
+    let opening = null;
     function openTitle(key) {
         const page = titlePage(key);
-        if (!page) return;
+        if (!page || opening === key) return; // one at a time: a second would pull you off what the first opened
+        opening = key;
+        addonsKnow(key).then((known) => {
+            opening = null;
+            if (!S.room || !S.room.media || S.room.media.key !== key || mediaKey() === key) return; // moved on, or already there
+            if (known === false) titleUnknown(key, true);
+            else goOpenTitle(key, page);
+        });
+    }
+    function goOpenTitle(key, page) {
         if (S.open) toggle();
         noteVolume(getVideo());
         if (lastVolume) carryVolume = { ...lastVolume, key, until: Date.now() + 120000 };
@@ -2952,6 +2979,12 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (cantOpen && cantOpen.key !== rk2) cantOpen = null; // judged again if the room comes back to it
         const pickingNow = !key && !!(rk2 && (onTitlePage(rk2) || (following && following.key === rk2))) && !(cantOpen && cantOpen.key === rk2);
         if (pickingNow !== lastPicking) { lastPicking = pickingNow; lastStatus = 0; }
+        const cantNow = !!(cantOpen && cantOpen.key === rk2);
+        // an add-on installed since: the title can be opened after all
+        if (cantNow && cantOpen.byAddons && Date.now() - cantOpen.checked > 5000) {
+            const c = cantOpen; c.checked = Date.now();
+            addonsKnow(c.key).then((known) => { if (known && cantOpen === c) { cantOpen = null; note("one of your add-ons can open the room's title now"); lastStatus = 0; lastView = ""; render(); } });
+        }
         syncWaitCard();
         if (!pace) paintPace();
         // status every second (2 s on Nostr), with a clock check
@@ -2965,6 +2998,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
                 dur: v && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
                 rdy: inPlace ? S.rs.seq : undefined,
                 pick: pickingNow,
+                cant: cantNow || undefined,
             });
         }
     }
@@ -3826,10 +3860,11 @@ ${SERVERS_CSS}
             const same = sameFileAsHost();
             if (same !== null) bits.push(same ? bit(ICON.same, "You're playing the same file as the host") : bit(ICON.other, "You're playing a different file from the host's"));
             how = bits.join("");
-            if (cantOpen && cantOpen.key === rm.key && mediaKey() !== rm.key) how += `<div class="banner" style="margin-top:8px">${esc(cantOpen.msg)}</div>`;
         }
-        let open = rm && titlePage(rm.key) && mediaKey() !== rm.key && !onTitlePage(rm.key)
-            ? `<button class="btn" data-a="open" title="Opens it in your Stremio and plays it from your own sources">${isHost() ? "Back to the room's title" : "Open host's title"}</button>` : "";
+        const cant = !!(rm && cantOpen && cantOpen.key === rm.key && mediaKey() !== rm.key);
+        let open = rm && titlePage(rm.key) && mediaKey() !== rm.key && (cant || !onTitlePage(rm.key))
+            ? `<button class="btn${cant ? " ghost" : ""}" data-a="open"${cant ? " disabled" : ""} title="${cant ? "None of your add-ons can open this title" : "Opens it in your Stremio and plays it from your own sources"}">${isHost() ? "Back to the room's title" : "Open host's title"}</button>` : "";
+        if (cant) open += `<div class="note">None of your add-ons can open this title.</div>`;
         if (S.rs && S.rs.hold && canControl() && ((S.room && S.room.waiting) || []).length)
             open += `<button class="btn ghost" data-a="go" title="Start playing now; whoever is still loading catches up">Start now</button>`;
         setHTML(root.getElementById("nowTitle"), what);
@@ -3854,6 +3889,7 @@ ${SERVERS_CSS}
         setHTML(root.getElementById("mems"), list.map((m) => {
             let tag;
             if (S.rs && S.rs.hold && ((S.room && S.room.waiting) || []).includes(m.id)) tag = S.rs.catchup ? "⏳ catching up" : m.pick ? "⏳ choosing a source" : "⏳ loading";
+            else if (m.cant) tag = "can't open it";
             else if (m.pick) tag = "choosing a source";
             else if (!m.inPlayer) tag = "browsing";
             else if (!m.same) tag = "other title";
