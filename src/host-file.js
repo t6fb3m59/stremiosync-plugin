@@ -95,6 +95,8 @@
 
     // on the room's title page: mark sources with the host's file, and auto-play the first one
     let pick = null;
+    let navs = 0;
+    window.addEventListener("hashchange", () => { navs++; if (pick && pick.played && isPlayer()) pick.played.reached = true; });
     let cantOpen = null; // { key }: the room's title your add-ons can't open
     let page = null;
     let arrivedFromRoom = null;
@@ -242,11 +244,20 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (links.length && cantOpen && cantOpen.key === rm.key) cantOpen = null;
         // every add-on answered with sources that don't carry the title: none of yours knows it, so it can't be the room's here
         if (src.bare && src.answered && !(cantOpen && cantOpen.key === rm.key)) titleUnknown(rm.key);
+        // Stremio's routing put the title page back before the player opened
+        const p = pick && pick.key === rm.key && pick.played;
+        if (p && !p.reached && p.navs !== navs && p.tries < 3 && matches.length) {
+            p.navs = navs; p.tries++;
+            note("the title page came back before the player opened: playing your source again");
+            playSource(matches[0].href);
+            return;
+        }
         if (!pick || pick.done || pick.key !== rm.key) return;
         if (matches.length) {
             pick.done = true;
             note("playing your source with the host's file");
             toast("Playing the host's file from your sources");
+            pick.played = { navs, tries: 0, reached: false };
             playSource(matches[0].href);
         } else if (src.answered && !src.bare) {
             pick.done = true;
