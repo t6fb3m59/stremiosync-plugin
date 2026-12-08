@@ -1668,6 +1668,7 @@
 
     // on the room's title page: mark sources with the host's file, and auto-play the first one
     let pick = null;
+    let cantOpen = null; // { key, msg }: the room's title your add-ons don't know
     let page = null;
     let arrivedFromRoom = null;
 
@@ -1829,6 +1830,12 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             page.scrolled = true;
             try { firstMark.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* ignore */ }
         }
+        // sources without the title in their links: none of your add-ons knows this title, so it can't be the room's here
+        const bare = !links.length && [...document.querySelectorAll('a[href^="#/player/"]')].some((a) => !linkKey(a.getAttribute("href")));
+        if (links.length && cantOpen && cantOpen.key === rm.key) cantOpen = null;
+        if (!bare) page.bareAt = 0;
+        else if (!page.bareAt) page.bareAt = Date.now();
+        else if (Date.now() - page.bareAt > 3000 && !(cantOpen && cantOpen.key === rm.key)) titleUnknown(rm.key);
         if (!pick || pick.done || pick.key !== rm.key) return;
         // Stremio's loading line under the sources: hidden once every add-on has answered (trusted once it has shown loading)
         if (document.querySelector('[class*="loading-line"][aria-hidden="false"]')) pick.sawLoading = true;
@@ -1843,7 +1850,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             note("playing your source with the host's file");
             toast("Playing the host's file from your sources");
             first.click();
-        } else if (gaveUp) {
+        } else if (gaveUp && !bare) {
             pick.done = true;
             note("none of your sources has the host's file");
             const all = document.querySelectorAll('a[href^="#/player/"]').length;
@@ -1851,6 +1858,18 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             toast(want.length ? "None of your sources has the host's file: pick one to watch along" : "Pick a source to watch along");
             hideCover("none of your sources has the host's file");
         }
+    }
+    function titleUnknown(key) {
+        const id = decodeURIComponentSafe(key.split("/")[1] || ""), kind = id.includes(":") ? id.split(":")[0] : "";
+        const named = kind === "kitsu" ? "Kitsu" : kind;
+        cantOpen = { key, msg: "None of your add-ons knows this title" + (named ? " (a " + named + " title)" : "") + ", so your Stremio can't play it with the room. "
+            + "Install " + (kind === "kitsu" ? "the Anime Kitsu add-on" : "an add-on that knows it") + ", then open the title again." };
+        note("title page: none of your add-ons knows the room's title → the room no longer waits for you");
+        if (pick) pick.done = true;
+        hideCover("none of your add-ons knows this title");
+        toast("You can't open the room's title: see Watch Together", true);
+        if (uiBuilt && !S.open) toggle();
+        render();
     }
     setInterval(scanSources, 400);
     function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
@@ -2930,7 +2949,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         // still picking a source for the room's title: the room keeps waiting for us
         const rk2 = S.room && S.room.media && S.room.media.key;
         if (following && (following.key !== rk2 || mediaKey() === following.key || !(location.hash === "#/" || location.hash === "" || onTitlePage(following.key)) || Date.now() - following.since > 120000)) following = null;
-        const pickingNow = !key && !!(rk2 && (onTitlePage(rk2) || (following && following.key === rk2)));
+        if (cantOpen && cantOpen.key !== rk2) cantOpen = null; // judged again if the room comes back to it
+        const pickingNow = !key && !!(rk2 && (onTitlePage(rk2) || (following && following.key === rk2))) && !(cantOpen && cantOpen.key === rk2);
         if (pickingNow !== lastPicking) { lastPicking = pickingNow; lastStatus = 0; }
         syncWaitCard();
         if (!pace) paintPace();
@@ -3806,6 +3826,7 @@ ${SERVERS_CSS}
             const same = sameFileAsHost();
             if (same !== null) bits.push(same ? bit(ICON.same, "You're playing the same file as the host") : bit(ICON.other, "You're playing a different file from the host's"));
             how = bits.join("");
+            if (cantOpen && cantOpen.key === rm.key && mediaKey() !== rm.key) how += `<div class="banner" style="margin-top:8px">${esc(cantOpen.msg)}</div>`;
         }
         let open = rm && titlePage(rm.key) && mediaKey() !== rm.key && !onTitlePage(rm.key)
             ? `<button class="btn" data-a="open" title="Opens it in your Stremio and plays it from your own sources">${isHost() ? "Back to the room's title" : "Open host's title"}</button>` : "";
@@ -4001,7 +4022,7 @@ ${SERVERS_CSS}
         members: ((S.room && S.room.members) || []).map((m) => m.name + (m.id === S.you ? " (you)" : "") + (m.host ? " (host)" : "")), roomVersion: roomRv,
         traffic: nl && nl.traffic ? nl.traffic() : null,
         waitingFor: waitIds().map((id) => { const m = ((S.room && S.room.members) || []).find((x) => x.id === id); return m ? m.name + (id === S.you ? " (you)" : "") : id; }),
-        transport: viaNostr() ? "nostr" : S.session ? "server" : null, hostingNostr: !!(nl && nl.hosting()), relays: nl ? nl.relays() : null,
+        transport: viaNostr() ? "nostr" : S.session ? "server" : null, cantOpen: cantOpen ? cantOpen.key : null, hostingNostr: !!(nl && nl.hosting()), relays: nl ? nl.relays() : null,
         mode: S.room && S.room.mode, roomKey: S.room && S.room.media && S.room.media.key, myKey: curKey,
         sameMedia: sameMedia(), gap: +measuredGap().toFixed(2), rs: S.rs, source: { mine: mySrc.prints, host: S.room && S.room.media && S.room.media.src, sameFile: sameFileAsHost() }, clock: clock.info(), rtt: S.rtt,
         player: (getVideo(), playerKind), playerTime: (() => { const v = getVideo(); return v ? Math.round(v.currentTime * 10) / 10 : null; })(),
