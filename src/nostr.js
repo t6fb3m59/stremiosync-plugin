@@ -444,7 +444,7 @@
             let closed = false, pl = null, keys = null, hub = null, hubPub = null, epoch = 0, lastHubAt = 0;
             let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0;
             const started = Clock.mono(), seen = new Set(), seenOrder = [], firstBy = {};
-            let stale = 0;
+            let staleHost = null; // since when the host's events only arrive too old
             let named = null;
             const relays = (sess.relays && sess.relays.filter(validRelay).length ? sess.relays.filter(validRelay) : DEFAULT_RELAYS).slice(0, 6);
             const later = (fn) => Promise.resolve().then(fn); // loopback without re-entrancy
@@ -515,7 +515,11 @@
                 // only a lower bound: a replay can't be dated ahead
                 const age = Math.floor(Date.now() / 1000) - ev.created_at;
                 if (!(age <= T.maxAge)) {
-                    if (++stale === 3) toast("Messages from the room arrive " + Math.round(age / 60) + " minutes old: a clock is off, yours or another member's. Set the clock to update automatically.", true);
+                    // the host is there, but our clocks are too far apart: never a reason to take over
+                    if (p.k === "h" && !hub && (hubPub === null || ev.pubkey === hubPub)) {
+                        lastHubAt = Clock.mono();
+                        staleHost = { since: staleHost ? staleHost.since : lastHubAt, age };
+                    }
                     return;
                 }
                 if (p.k === "c") {
@@ -523,6 +527,9 @@
                     return;
                 }
                 if (p.k !== "h" || (p.to && p.to !== keys.kp.pub)) return;
+                staleHost = null;
+                // the host would find ours too old
+                if (-age > T.maxAge - 10) { fatal(clockOff(-age, "behind")); return; }
                 const e = Number(p.e) || 0;
                 // newest epoch wins; ties go to the lower key
                 if (!(ev.pubkey === hubPub && e === epoch)) {
@@ -537,10 +544,11 @@
                 const now = Clock.mono();
                 if (hub) { hub.tick(now); return; }
                 if (!up) { if (now - started > T.relays && !pl.upCount()) fatal("Couldn't reach any public Nostr relay. Check your internet connection, or use your own server."); return; }
+                if (staleHost && now - staleHost.since > 2 * T.hostSilent) { fatal(clockOff(staleHost.age, "ahead of")); return; }
                 if (!welcomed && hello && now - lastHello >= T.hello) sayHello();
                 if (hubPub === null) {
                     if (sess.snap && now - joinStart > T.resume) { becomeHost((Number(sess.snap.epoch) || 0) + 1, sess.snap, true); return; }
-                    if (!welcomed && now - joinStart > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
+                    if (!welcomed && !staleHost && now - joinStart > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
                     return;
                 }
                 // host went quiet: next in line takes over (not while we're rate-limited ourselves)
@@ -550,6 +558,7 @@
                 }
             }
             function fatal(msg) { close(); h.fatal(msg); }
+            const clockOff = (s, way) => "Your clock is " + Math.max(1, Math.round(s / 60)) + " minutes " + way + " the host's. Set it to update automatically, then join again.";
             function close() {
                 if (closed) return;
                 closed = true;
