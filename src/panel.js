@@ -41,7 +41,7 @@
                 <button class="btn" data-a="joininvite">Join room</button>
                 <button class="linkbtn" data-a="showcode">Have a room code instead?</button>
                 <div id="codeRow"${S.codeOpen ? "" : " hidden"}>
-                  <input id="code" maxlength="24" value="${settings.hideCode ? "" : esc(settings.lastCode)}"${settings.hideCode ? ' class="masked"' : ""} placeholder="e.g. ABCD-EFGH-JKMN-PQRS" spellcheck="false" style="margin-top:8px;text-transform:uppercase;letter-spacing:2px;font-weight:700">
+                  <input id="code" maxlength="24" value="${settings.hideCode ? "" : esc(S.lastCode)}"${settings.hideCode ? ' class="masked"' : ""} placeholder="e.g. ABCD-EFGH-JKMN-PQRS" spellcheck="false" style="margin-top:8px;text-transform:uppercase;letter-spacing:2px;font-weight:700">
                   ${whereNote()}
                   <button class="btn ghost" data-a="join">Join with code</button>
                 </div>` : `
@@ -221,7 +221,7 @@
         settings.tab = "join";
         save();
         if (inv.nostr) { startSession(inv); return true; }
-        settings.lastCode = inv.code; save();
+        S.lastCode = inv.code;
         startSession({ url: inv.url, label: inv.label, code: inv.code });
         return true;
     }
@@ -287,7 +287,7 @@
                 readForm();
                 const code = val("code").toUpperCase().replace(/[^A-Z0-9]/g, "");
                 if (!code) { S.conn = "error"; S.connMsg = "Enter the room code your friend sent you"; render(); return; }
-                settings.lastCode = code; save();
+                S.lastCode = code;
                 withTarget((u) => {
                     if (!Nostr.validCode(code)) {
                         S.conn = "error";

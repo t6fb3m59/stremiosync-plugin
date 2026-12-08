@@ -890,7 +890,7 @@
                 if (S.session) { if (viaNostr()) S.session.code = m.room; S.session.create = false; }
                 // a server can say what its invites say
                 if (S.session && !viaNostr()) S.session.invite = inviteFrom(m.invite);
-                settings.lastCode = roomCode();
+                S.lastCode = roomCode();
                 if (S.session) settings.active = Object.assign({}, S.session, { create: false, at: Date.now() });
                 // remember servers joined by invite
                 if (S.session && !S.session.nostr) { const own = serverURL(S.session.label); addServer(!own.err && own.url === S.session.url ? S.session.label : S.session.url); redrawServers(); }

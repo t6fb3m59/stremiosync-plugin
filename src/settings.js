@@ -4,7 +4,7 @@
         return settings.profileName || "Guest-" + Math.floor(Math.random() * 9000 + 1000);
     }
     const settings = Object.assign({
-        name: "", tab: "join", server: "", lastCode: "",
+        name: "", tab: "join", server: "",
         servers: [], // [{addr}] as typed
         passwords: {}, // server URL -> its password
         passKeys: {}, // server URL -> keys for the salt it last used
@@ -20,6 +20,7 @@
         catchupAt: "1", // seconds
         jumpBehind: "0" // seconds; "0" = never
     }, safeParse(localStorage.getItem(STORE_KEY)));
+    delete settings.lastCode; // older versions kept the last room code across restarts
     if (settings.nameAuto === undefined) settings.nameAuto = true;
     if (!settings.name || (settings.nameAuto && settings.profileName)) settings.name = defaultName();
     if (!Array.isArray(settings.servers)) settings.servers = [];
