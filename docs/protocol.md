@@ -34,7 +34,7 @@ With the rule on, or with just one member in the room (who is then waited for al
 
 ### Max time difference (`maxDiff`)
 
-With more than one member in the room (alone it never waits), when a status shows someone watching more than `maxDiff` seconds behind the room (statuses taken less than 1.5 s after the room's last change aren't judged), the room holds where it is with `catchup: true`, waiting for everyone that far behind. They keep playing (faster) up to the held `pos`, stop there and report `rdy`; when nobody is left, everyone plays on from `pos` (`resume`). There's no time limit. `go` or `play` during it goes on without them: they're `excused` (not waited for again) until a status shows them back within `maxDiff`, or a `pause`, `seek` or new title re-aligns everyone.
+With more than one member in the room (alone it never waits), when a status shows someone watching more than `maxDiff` seconds behind the room (statuses taken less than 1.5 s after the room's last change aren't judged, nor anyone's once the room is within 10 s of the end of their title, by its `dur`: a finished player may report 0), the room holds where it is with `catchup: true`, waiting for everyone that far behind. They keep playing (faster) up to the held `pos`, stop there and report `rdy`; when nobody is left, everyone plays on from `pos` (`resume`). There's no time limit. `go` or `play` during it goes on without them: they're `excused` (not waited for again) until a status shows them back within `maxDiff`, or a `pause`, `seek` or new title re-aligns everyone.
 
 ### The host's file (`src`)
 

@@ -923,7 +923,9 @@
                         clockCheck(pub, m.c, now);
                         if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
                         mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.paused = !!m.paused; mem.buf = !!m.buf;
-                        mem.drift = m.inPlayer && mem.key && mem.key === R.media.key && finite(m.pos) ? clampPos(m.pos) - expected(R.state, at) : undefined;
+                        // at the end of their title a player may report 0: finished isn't behind
+                        const finished = mem.dur > 0 && expected(R.state, at) >= mem.dur - 10;
+                        mem.drift = m.inPlayer && mem.key && mem.key === R.media.key && finite(m.pos) && !finished ? clampPos(m.pos) - expected(R.state, at) : undefined;
                         mem.driftSeq = R.state.seq;
                         if (watchingNow(mem) && finite(m.dur) && m.dur > 0) mem.dur = clampPos(m.dur);
                         mem.readySeq = watchingNow(mem) && Number.isInteger(m.rdy) ? m.rdy : -1;
