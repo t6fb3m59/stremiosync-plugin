@@ -215,7 +215,7 @@
 
     function useInvite(text) {
         const inv = readInvite(text, true);
-        if (!inv) { S.conn = "error"; S.connMsg = "That isn't a StremioSync invite"; render(); return false; }
+        if (!inv) { S.conn = "error"; S.connMsg = "That's not a valid invite"; render(); return false; }
         S.lastInvite = text.trim();
         const nameEl = root.getElementById("name"); if (nameEl && nameEl.value.trim()) settings.name = nameEl.value.trim();
         settings.tab = "join";
