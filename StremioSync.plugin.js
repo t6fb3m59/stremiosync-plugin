@@ -491,7 +491,7 @@
             relaySilent: 5000,
             beat: 2000,
             maxLead: 300, startMargin: 30, defaultDelay: 60, // same as the server
-            holdMax: 15000,
+            holdMax: 30000,
             holdPickMax: 300000, // while someone is still picking a source
             followGrace: 4000,
             away: 6000,
@@ -2579,7 +2579,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     }
 
     // --- waiting card
-    const HOLD_MS = 15000, HOLD_PICK_MS = 300000; // same as the server
+    const HOLD_MS = 30000, HOLD_PICK_MS = 300000; // same as the server
     let waitEl = null, waitShown = [], waitPulseT = null;
     function pulseWait() {
         if (!waitEl || waitEl.hidden) return;
@@ -3386,7 +3386,7 @@ ${SERVERS_CSS}
             options: [{ label: "Anyone", value: "anyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
             description: "For rooms you host: pause everyone when someone who was watching leaves the video, closes Stremio, crashes or loses their connection. People who haven't started watching yet don't count. Applies to your room right away." },
         { key: "waitAll", type: "toggle", label: "Wait for everyone to load", def: false,
-            description: "For rooms you host: when the room starts a title, jumps, or someone opens the title, it waits paused until everyone's player has loaded that point, then starts for everyone at once. Anyone still loading after 15 s is left to catch up. Even with this off, pressing play after a skip while paused waits for anyone still loading there. Applies to your room right away." },
+            description: "For rooms you host: when the room starts a title, jumps, or someone opens the title, it waits paused until everyone's player has loaded that point, then starts for everyone at once. Anyone still loading after 30 s is left to catch up. Even with this off, pressing play after a skip while paused waits for anyone still loading there. Applies to your room right away." },
         { key: "maxDiff", type: "select", label: "Max time difference", def: "5",
             options: [{ label: "Off", value: "0" }, { label: "2 seconds", value: "2" }, { label: "5 seconds", value: "5" }, { label: "10 seconds", value: "10" }, { label: "30 seconds", value: "30" }],
             description: "For rooms you host: when someone falls further behind than this, everyone else pauses where they are while that person catches up (playing a little faster), then all continue together. Small gaps are caught up without pausing. Start now or play goes on without them until they're back within it. Applies to your room right away." },
