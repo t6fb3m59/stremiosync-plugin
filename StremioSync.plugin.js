@@ -1640,7 +1640,7 @@
             this._seeking = false; this._cache = false;
             // loaded as Stremio sees it: Stremio Enhanced's video-ready for the latest load
             this._loadId = null; this._ready = true;
-            this._seekAt = 0; this._seekSeen = false;
+            this._seekAt = 0; this._seekSeen = false; this._seekTo = null;
             ipc.addEventListener("message", (evt) => this._onMessage(evt && evt.data));
         }
         _send(action, payload) { sendShell(action, payload); }
@@ -1660,7 +1660,11 @@
             const now = Clock.mono();
             if (name === "time-pos") {
                 const t = Number(data);
-                if (Number.isFinite(t)) { this._pos = t; this._at = now; this.lastUpdate = now; }
+                if (Number.isFinite(t)) {
+                    this._pos = t; this._at = now; this.lastUpdate = now;
+                    // a seek mpv didn't report as seeking is done once the position gets there
+                    if (this._seekAt && !this._seekSeen && (this._seekTo === null || Math.abs(t - this._seekTo) < 1)) this._seekAt = 0;
+                }
             } else if (name === "pause") {
                 const p = !!data;
                 if (p !== this._paused) { this._pos = this.currentTime; this._at = now; this._paused = p; this.dispatchEvent(new Event(p ? "pause" : "play")); }
@@ -1670,6 +1674,7 @@
             } else if (name === "duration") {
                 const d = Number(data); if (Number.isFinite(d)) this._duration = d;
             } else if (name === "path") {
+                this._seekAt = 0;
                 this._pos = 0; this._at = now; this._duration = 0; this._seeking = false; this._cache = false;
                 this.lastUpdate = data ? now : 0; // empty path = stopped
             } else if (name === "seeking") {
@@ -1682,14 +1687,18 @@
                 this._cache = !!data;
             }
         }
-        // what goes out to mpv: a new file isn't loaded, and a seek counts as loading until mpv says (or 0.7 s of silence)
+        // what goes out to mpv: a new file isn't loaded, and a seek counts as loading until mpv reports it or the position gets there
         noteOut(action, payload) {
             if (!Array.isArray(payload)) return;
-            if (action === "mpv-command" && (payload[0] === "loadfile" || payload[0] === "stop")) this._ready = false;
-            const seek = (action === "mpv-command" && payload[0] === "seek") || (action === "mpv-set-prop" && payload[0] === "time-pos");
-            if (seek) { this._seekAt = Clock.mono(); this._seekSeen = false; }
+            if (action === "mpv-command" && (payload[0] === "loadfile" || payload[0] === "stop")) { this._ready = false; this._seekAt = 0; }
+            const cmd = action === "mpv-command" && payload[0] === "seek", prop = action === "mpv-set-prop" && payload[0] === "time-pos";
+            if (!cmd && !prop) return;
+            const n = Number(payload[1]), rel = cmd && !/absolute/.test(String(payload[2] || ""));
+            let to = !Number.isFinite(n) ? null : rel ? this.currentTime + n : n;
+            if (to !== null) to = Math.max(0, this._duration > 0 ? Math.min(to, this._duration) : to);
+            this._seekAt = Clock.mono(); this._seekSeen = false; this._seekTo = to;
         }
-        get _seekPending() { return this._seekAt > 0 && !this._seekSeen && Clock.mono() - this._seekAt < 700; }
+        get _seekPending() { return this._seekAt > 0 && !this._seekSeen; }
         get active() { return this.lastUpdate > 0; }
         get seeking() { return this._seeking || this._seekPending; }
         get readyState() { return !this.active ? 0 : !this._ready || this.seeking || this._cache ? 1 : 4; }
