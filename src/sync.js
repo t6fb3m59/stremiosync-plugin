@@ -167,7 +167,7 @@
         if (betweenStreams(v) || atEnd(v) || seekingOf(v)) return false;
         const t = v.currentTime || 0;
         // Stremio's start in this visit, since the room began: settled once the player is there
-        const L = load && load.vis === vis && !load.controlled && load.at >= (S.sessionAt || 0) ? load : null;
+        const L = loadOf(vis) && !load.controlled && load.at >= (S.sessionAt || 0) ? load : null;
         const intended = L && L.intended !== null ? L.intended : 0;
         if (L && L.holdStart) return readyOf(v) >= 3 && Math.abs(t - intended) < 1.5;
         if (L) return (readyOf(v) >= 3 || !v.paused) && t > intended - 1.5;

@@ -1,16 +1,18 @@
     // --- taking control of the start
     let load = null;
+    // a load belongs to one opening of a title, which a reconnect's new visit keeps
+    const loadOf = (vis) => (load && load.key === vis.key && load.opened === vis.openedAt ? load : null);
     // fresh: decide now; otherwise reuse this load's decision
     function startDecision(fresh) {
         const key = mediaKey(), now = Date.now(), vis = currentVisit();
-        if (!fresh && load && load.vis === vis) return load;
+        if (!fresh && loadOf(vis)) return load;
         const rk = S.room && S.room.media && S.room.media.key;
         const controlled = !!(key && inRoom() && S.rs && rk && rk === key);
         // a new title in a waiting room starts paused; the room starts it once everyone has loaded
         const show = (k) => String(k || "").split("/").slice(0, 2).join("/");
         const nextOfRoom = !!(rk && key && rk !== key && !key.startsWith("stream:") && show(rk) === show(key));
         const holdStart = !controlled && !!key && roomWaits() && (isHost() || nextOfRoom);
-        load = { key, vis, at: now, controlled, holdStart, pos: controlled ? Math.max(0, expectedPos(Clock.mono())) : null, paused: controlled ? !!S.rs.paused : null, intended: null };
+        load = { key, opened: vis.openedAt, at: now, controlled, holdStart, pos: controlled ? Math.max(0, expectedPos(Clock.mono())) : null, paused: controlled ? !!S.rs.paused : null, intended: null };
         note(controlled ? "Stremio starts the room's title → starting it at " + fmt(load.pos) + (load.paused ? ", paused" : ", playing")
             : holdStart ? "Stremio starts " + (isHost() ? "your new title" : "the show's next episode") + " → at its own start, paused until everyone has loaded"
             : "Stremio starts " + (key || "a stream") + " → left as Stremio intends");
