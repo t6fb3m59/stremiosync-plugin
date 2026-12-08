@@ -20,7 +20,8 @@
     const seekingOf = (v) => !!v && (!!v.seeking || (mpvSays(v) && mpvShell.seeking));
     const betweenStreams = (v) => !!v && typeof HTMLMediaElement !== "undefined" && v instanceof HTMLMediaElement &&
         v.id !== BRIDGE && (!v.currentSrc || v.readyState === 0);
-    const atEnd = (v) => !!v && (v.ended === true ||
+    // Stremio Enhanced's bridge says ended for any end of a file: only mpv's "eof" is the end of the title
+    const atEnd = (v) => !!v && ((v.ended === true && !(v.id === BRIDGE && mpvShell && mpvShell.endReason !== "eof")) ||
         (v.paused && v.duration > 0 && isFinite(v.duration) && (v.currentTime || 0) >= v.duration - 0.5));
     const pastEnd = (v, pos) => !!v && v.duration > 0 && isFinite(v.duration) && pos >= v.duration - 0.5;
 

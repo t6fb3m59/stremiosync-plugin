@@ -18,6 +18,8 @@
             let msg = raw;
             if (typeof raw === "string") { try { msg = JSON.parse(raw); } catch (e) { return; } }
             if (!msg || !Array.isArray(msg.args) || !msg.args[1]) return;
+            // why the last file ended: only "eof" is the end of the title (leaving it is "stop")
+            if (msg.args[0] === "mpv-event-ended") { this.endReason = String(msg.args[1].reason || ""); return; }
             if (msg.args[0] === "mpv-event-video-ready") {
                 const { loadId, ready } = msg.args[1];
                 if (!Number.isSafeInteger(loadId)) return;
@@ -44,7 +46,7 @@
             } else if (name === "duration") {
                 const d = Number(data); if (Number.isFinite(d)) this._duration = d;
             } else if (name === "path") {
-                this._seekAt = 0;
+                this._seekAt = 0; this.endReason = null;
                 this._pos = 0; this._at = now; this._duration = 0; this._seeking = false; this._cache = false;
                 this.lastUpdate = data ? now : 0; // empty path = stopped
             } else if (name === "seeking") {
@@ -73,6 +75,7 @@
         get seeking() { return this._seeking || this._seekPending; }
         get readyState() { return !this.active ? 0 : !this._ready || this.seeking || this._cache ? 1 : 4; }
         get paused() { return this._paused; }
+        get ended() { return this.endReason === "eof"; }
         get duration() { return this._duration; }
         get currentTime() {
             if (this._paused || this.seeking || this._cache || !this._ready || !this._at) return this._pos; // not moving while it loads
