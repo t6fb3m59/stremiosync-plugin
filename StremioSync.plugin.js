@@ -785,6 +785,8 @@
                 const w = watchingNow(m), dropped = m.watching && !w, arrived = !m.watching && w;
                 m.watching = w;
                 if (dropped) dropout(pub, m.name, now, now, m.dur);
+                // just opened the title mid-play: not loaded here, whatever the player says yet
+                if (arrived && !readyNow && !R.state.paused) m.driftSeq = -1;
                 if (arrived && !readyNow) holdForNewcomer(m.name, now);
                 // latecomers to a hold are waited for too
                 if (R.hold && !R.hold.catchup && (m.picking || w) && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
