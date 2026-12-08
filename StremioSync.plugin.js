@@ -2192,6 +2192,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     }
     function syncCover() {
         if (!cover) return;
+        if (!inRoom()) return hideCover("you left the room");
         const h = location.hash;
         if (isPlayer()) return hideCover("the host's file is playing");
         if (!(h === "#/" || h === "" || onTitlePage(cover.key))) return hideCover("you went elsewhere");
@@ -2852,7 +2853,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (isPlayer() && !ctl && inRoom() && !noCtlNoted && Date.now() - (currentVisit().since || 0) > 3000) { noCtlNoted = true; note("Stremio's player controller not found: your play, pause and seeks won't reach the room"); }
         if (ctl) noCtlNoted = false;
         syncLockStyle();
-        if (!inRoom() || !S.room) { if (v) last = { time: v.currentTime, paused: v.paused, wall: now }; return; }
+        if (!inRoom() || !S.room) { syncWaitCard(); if (v) last = { time: v.currentTime, paused: v.paused, wall: now }; return; }
         if (v) hook(v);
 
         // a host's new title is announced once it has started where Stremio put it
