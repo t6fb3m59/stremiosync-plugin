@@ -36,8 +36,10 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 ## Usage
 
 1. Click **Watch together** (in Stremio's top bar or the player's controls) and enter your name.
-2. **Create → Create room**, then **Copy invite**. The invite (`ss1.…`) says where the room is, so it works whatever your friends have set up.
-3. Friends paste it into **Join** and are in.
+2. **Create → Create room**, then **Copy invite**, and paste it into a chat. The invite says where the room is, so it works whatever your friends have set up.
+3. Friends click the link and are in. Or they paste the invite into **Join**.
+
+The link opens a small page on GitHub Pages that hands the invite to Stremio. The invite sits after `#` in the link, and browsers never send that part anywhere: **the invite never leaves your device**, and GitHub only sees that someone opened the page.
 4. Open any title. Everyone follows, and playback stays in sync.
 
 The host can switch between **Everyone** and **Host only** control at any time and pass the crown (♛) to someone else.

@@ -149,11 +149,176 @@
         return { url: u.toString(), label: u.host };
     }
 
-    // invite: "ss1." + base64url of {s, c} (server) or {c, r} (Nostr)
+    // old invite: "ss1." + base64url of {s, c} (server) or {c, r} (Nostr); still read, and made when a token can't hold the address
     const b64url = (str) => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const unb64url = (b) => decodeURIComponent(escape(atob(b.replace(/-/g, "+").replace(/_/g, "/"))));
     const NOSTR_LABEL = "public Nostr relays";
-    const makeInvite = (sess, code) => "ss1." + b64url(JSON.stringify(sess.nostr ? { c: code, r: sess.relays } : { s: sess.url, c: code }));
+    const legacyInvite = (sess, code) => "ss1." + b64url(JSON.stringify(sess.nostr ? { c: code, r: sess.relays } : { s: sess.url, c: code }));
+
+    // invite token: kind, room code and address as one number in base62, see docs/protocol.md
+    const Token = (function () {
+        const B62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        const CODE = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+        const CH = "abcdefghijklmnopqrstuvwxyz0123456789.-:/", SEP = CH.length, BASE = BigInt(SEP + 1);
+        // kind 0 always means this list, whatever the defaults become
+        const RELAYS_V1 = ["wss://nostr.mom", "wss://nos.lol", "wss://relay.snort.social", "wss://relay.primal.net"];
+        const KINDS = 8n, PUBLIC = 0n, RELAYS = 1n, WSS = 2n, WS = 3n;
+        const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+        function pack(sess, code) {
+            if (code.length !== 16 || ![...code].every((c) => CODE.includes(c))) return null;
+            let kind, str;
+            if (sess.nostr) {
+                if (sameSet(sess.relays, RELAYS_V1)) { kind = PUBLIC; str = ""; }
+                else {
+                    if (!sess.relays.length || !sess.relays.every((r) => r.startsWith("wss://"))) return null;
+                    kind = RELAYS; str = sess.relays.map((r) => r.slice(6)).join("\n");
+                }
+            } else {
+                const m = /^(wss?):\/\/(.+)$/.exec(sess.url);
+                if (!m) return null;
+                kind = m[1] === "ws" ? WS : WSS; str = m[2].replace(/^([^/]+)\/ws$/, "$1");
+            }
+            let n = 0n;
+            // bijective digits, so the length needs no field
+            for (const ch of [...str].reverse()) {
+                const d = ch === "\n" ? SEP : CH.indexOf(ch);
+                if (d < 0) return null;
+                n = n * BASE + BigInt(d + 1);
+            }
+            for (const ch of [...code].reverse()) n = n * 31n + BigInt(CODE.indexOf(ch));
+            n = n * KINDS + kind;
+            let out = "";
+            do { out = B62[Number(n % 62n)] + out; n /= 62n; } while (n > 0n);
+            // too short reads as a word; one that reads as a room code would join the wrong way
+            return out.length < 10 || (out.length === 16 && [...out.toUpperCase()].every((c) => CODE.includes(c))) ? null : out;
+        }
+        function unpack(t) {
+            if (!/^[1-9A-Za-z][0-9A-Za-z]{9,400}$/.test(t)) return null;
+            let n = 0n;
+            for (const ch of t) n = n * 62n + BigInt(B62.indexOf(ch));
+            const kind = n % KINDS; n /= KINDS;
+            let code = "";
+            for (let i = 0; i < 16; i++) { code += CODE[Number(n % 31n)]; n /= 31n; }
+            let str = "";
+            while (n > 0n) { n -= 1n; const d = Number(n % BASE); str += d === SEP ? "\n" : CH[d]; n /= BASE; }
+            if (kind === PUBLIC) return str ? null : nostrSession(code, RELAYS_V1);
+            if (!str) return null;
+            if (kind === RELAYS) {
+                const relays = str.split("\n").map((h) => "wss://" + h);
+                return relays.every((r) => relayURL(r).url === r) ? nostrSession(code, relays) : null;
+            }
+            if (kind !== WSS && kind !== WS) return null;
+            const u = serverURL((kind === WS ? "ws://" : "wss://") + str);
+            return u.err ? null : { url: u.url, label: u.label, code };
+        }
+        return { pack, unpack, RELAYS_V1 };
+    })();
+    // invite links open this page, which hands the token to Stremio; the part after # never reaches the server
+    const INVITE_PAGE = "https://t6fb3m59.github.io/stremiosync/#";
+    const INVITE_TEXT = "Join my Stremio watch party: ";
+    const INVITE_LINES = [
+        "Hope you brought popcorn.",
+        "Snacks are on you.",
+        "I saved you a seat.",
+        "Hog the armrest and you're banned.",
+        "No spoilers, I promise.",
+        "Phones on silent, please.",
+        "The lights are dimming.",
+        "Leave mid-movie and I'll hold a grudge.",
+        "Pause requests will be considered.",
+        "Bring your own commentary.",
+        "Whisper the ending and you're uninvited.",
+        "Same couch, different places.",
+        "If you cry, I'm taking a screenshot.",
+        "Popcorn sold separately.",
+        "Rewinding for a missed line costs one snack.",
+        "Show up or be the topic of conversation.",
+        "Whoever's late picks the next one.",
+        "Shh, it's starting.",
+        "Comfiest seat goes to whoever gets here first.",
+        "Bring a drink, it's a long one.",
+        "Chew louder and I'll mute you myself.",
+        "Sweet or salty, your call.",
+        "Talk during the movie and you're muted.",
+        "Your movie taste is on trial tonight.",
+        "Spoil it and you're out of the room.",
+        "No pausing to explain the plot to yourself.",
+        "Late arrivals get no recap.",
+        "Fall asleep and I'm drawing on your face. Remotely.",
+        "Asleep in the first ten minutes is a record. Don't.",
+        "Pizza's on its way. Probably.",
+        "Leftovers count as snacks.",
+        "Nachos are a valid dinner.",
+        "Don't make me watch this alone.",
+        "I hid the last cookie for you.",
+        "Lights off, volume up.",
+        "Bring snacks or bring excuses.",
+        "Scared? Good.",
+        "Your take on the ending will be judged.",
+        "Ask \"who's that?\" one more time.",
+        "Touch your phone and I'll know.",
+        "I won't judge your snacks. Out loud.",
+        "Crying is allowed. Mocking is mandatory.",
+        "Late again and you're the villain.",
+        "Skip the credits and we can't be friends.",
+        "No refunds if the ending is bad.",
+        "Please keep talking to a minimum. Or don't.",
+        "Commentary track: us.",
+        "Heckling allowed.",
+        "Gasping out loud is encouraged.",
+        "Screaming at the screen permitted.",
+        "Guess the twist before I do.",
+        "Loser of the plot guessing buys snacks.",
+        "First to cry loses.",
+        "Bets on who falls asleep first.",
+        "Stay awake this time.",
+        "Bathroom breaks need a vote.",
+        "One more episode. Probably.",
+        "Say \"one more episode\" and mean it this time.",
+        "Binge mode: on.",
+        "We're finishing the season tonight.",
+        "Skip intro? Never.",
+        "Previously on our couch: you fell asleep.",
+        "The cliffhanger won't resolve itself.",
+        "I've been waiting all week for this.",
+        "Clear your schedule.",
+        "Cancel your plans. This is more important.",
+        "Every bathroom break will be documented.",
+        "Pick a side before the finale.",
+        "Wrong opinions will be pointed out.",
+        "Miles apart, same scene.",
+        "Together, but in sweatpants.",
+        "Leave the room and the plot leaves without you.",
+        "Plot questions will be ignored.",
+        "Hit pause and everyone will see who did it.",
+        "Laugh at the wrong part and we'll notice.",
+        "You're the one who picked this, remember.",
+        "You're late. Again.",
+        "Hide behind a pillow, I won't tell.",
+        "Fight me for the remote.",
+        "I get the remote. You get snacks.",
+        "You pick next time.",
+        "I picked a good one. I think.",
+        "Trust me on this one.",
+        "You're going to love this.",
+        "Bring your theories. I'll ruin them.",
+        "Not the same without you.",
+        "Wanted: someone to blame for the snacks.",
+        "Your seat misses you.",
+        "Sit still, it's the good part.",
+        "Your popcorn noises are being monitored.",
+        "Pretend you're not scared.",
+        "Throwing popcorn is a felony here.",
+        "I've seen it already. Don't ask what happens.",
+        "Any spoilers will be met with consequences.",
+        "You will have feelings. Deal with it.",
+        "Bad movie, good company. Hopefully.",
+        "Bring your worst takes.",
+        "Pausing without a reason is a crime.",
+        "Subtitles on, phones off.",
+        "Ready when you are.",
+    ];
+    const makeInvite = (sess, code) => Token.pack(sess, code) || legacyInvite(sess, code);
     const hostOf = (u) => { try { return new URL(u).host; } catch (e) { return String(u); } };
     // the relay that delivers first most often
     function relayNow(sess) {
@@ -246,9 +411,15 @@
         probing.set(raw, p);
         return p;
     }
-    function readInvite(text) {
-        const m = /ss1\.([A-Za-z0-9_-]{8,})/.exec(String(text || ""));
-        if (!m) return null;
+    // finds an invite in pasted text: a link, markdown, ?ss=, an old ss1. invite, or (bare) the token alone
+    function readInvite(text, bare) {
+        text = String(text || "");
+        const m = /ss1\.([A-Za-z0-9_-]{8,})/.exec(text);
+        if (!m) {
+            const l = /stremiosync\/#([A-Za-z0-9]+)|[?&]ss=([A-Za-z0-9]+)/.exec(text);
+            const t = l ? l[1] || l[2] : bare && /^\s*[A-Za-z0-9]+\s*$/.test(text) ? text.trim() : null;
+            return t ? Token.unpack(t) : null;
+        }
         try {
             const o = JSON.parse(unb64url(m[1]));
             if (!o.s) {
@@ -3418,10 +3589,15 @@ ${SERVERS_CSS}
     let decoy = "";
     const decoyCode = () => decoy || (decoy = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[b % 31]).join("").replace(/(.{4})(?=.)/g, "$1-"));
     const copyLabel = (text, label) => copied.text === text && Date.now() < copied.until ? "Copied" : label;
-    function copy(text) {
+    // with html, apps that take rich paste get that, others the plain text
+    function copy(text, html) {
         const done = () => { copied = { text, until: Date.now() + 1500 }; render(); setTimeout(render, 1600); };
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
-        else fallbackCopy(text, done);
+        const plain = () => navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+        if (!navigator.clipboard || !navigator.clipboard.writeText) fallbackCopy(text, done);
+        else if (html && navigator.clipboard.write && window.ClipboardItem) {
+            const item = new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) });
+            navigator.clipboard.write([item]).then(done, plain);
+        } else plain();
     }
     function fallbackCopy(text, done) {
         const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
@@ -3787,10 +3963,13 @@ ${SERVERS_CSS}
                 if (!typed) n.value = settings.name;
                 save();
             });
-            // a pasted invite joins right away
+            // a pasted invite joins right away; a bare token only when pasted whole, since typing a room code passes through valid tokens
             ["invite", "code"].forEach((id) => {
                 const el = root.getElementById(id); if (!el) return;
-                el.addEventListener("input", () => { if (readInvite(el.value)) useInvite(el.value); });
+                el.addEventListener("input", (e) => {
+                    const bare = id === "invite" && /^insertFrom/.test(e.inputType || "");
+                    if (readInvite(el.value, bare)) useInvite(el.value);
+                });
             });
             panel.querySelectorAll("input").forEach((i) => i.addEventListener("input", clearError));
             const enter = (e) => {
@@ -3882,9 +4061,12 @@ ${SERVERS_CSS}
         setHTML(root.getElementById("nowOpen"), open);
 
         const code = roomCode();
-        const invite = makeInvite(sess, code);
+        const invite = makeInvite(sess, code), link = INVITE_PAGE + invite;
+        // one line per room, so the text holds still between renders
+        if (!sess.line) sess.line = INVITE_LINES[Math.floor(Math.random() * INVITE_LINES.length)];
+        const text = INVITE_TEXT + link + " " + sess.line, html = esc(INVITE_TEXT) + `<a href="${esc(link)}">${esc(invite)}</a>. ` + esc(sess.line);
         setHTML(root.getElementById("share"), `<div class="card invite">
-            <div class="invite-acts"><button class="btn" data-copy="${esc(invite)}">${copyLabel(invite, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
+            <div class="invite-acts"><button class="btn" data-copy="${esc(text)}" data-html="${esc(html)}">${copyLabel(text, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
             <div class="code-line"><span>Room code</span>${settings.hideCode ? `<span class="code hid" role="img" aria-label="Room code hidden" title="Hidden. Copy invite still works."><span aria-hidden="true">${decoyCode()}</span></span>` : `<span class="code">${esc(Nostr.showCode(code))}</span>`}</div></div>`);
 
         const mode = (S.room && S.room.mode) || "shared";
@@ -3924,7 +4106,7 @@ ${SERVERS_CSS}
     }
 
     function useInvite(text) {
-        const inv = readInvite(text);
+        const inv = readInvite(text, true);
         if (!inv) { S.conn = "error"; S.connMsg = "That isn't a StremioSync invite"; render(); return false; }
         S.lastInvite = text.trim();
         const nameEl = root.getElementById("name"); if (nameEl && nameEl.value.trim()) settings.name = nameEl.value.trim();
@@ -3936,13 +4118,27 @@ ${SERVERS_CSS}
         return true;
     }
 
+    // an invite link opens stremio:///?ss=<token>, which Stremio routes to #/?ss=<token>: join right away
+    function joinFromLink() {
+        const m = /^#\/?\?(?:.*&)?ss=([A-Za-z0-9._-]+)/.exec(location.hash);
+        if (!m) return;
+        history.replaceState(null, "", location.href.split("#")[0] + "#/");
+        const text = INVITE_PAGE + m[1], inv = readInvite(text);
+        if (!inv) { toast("That invite link isn't complete", true); return; }
+        const s = S.session;
+        if (s && s.code === inv.code && (inv.nostr ? s.nostr && [...s.relays].sort().join() === [...inv.relays].sort().join() : s.url === inv.url)) { toast("You're already in this room"); return; }
+        log("joining from an invite link");
+        toast("Joining the room from the invite");
+        useInvite(text);
+    }
+
     function onClick(e) {
         const t = e.target.closest("button");
         note("panel click:", t ? (t.dataset.a || (t.dataset.mode ? "mode " + t.dataset.mode : t.dataset.promote ? "make host" : t.dataset.copy ? "copy" : t.dataset.tab ? "tab " + t.dataset.tab : t.textContent.trim().slice(0, 20))) : "(not a button: " + (e.target.tagName || "?") + ")");
         if (!t) return;
         const val = (id) => { const el = root.getElementById(id); return el ? el.value.trim() : ""; };
         if (t.dataset.tab) { settings.tab = t.dataset.tab; save(); lastView = ""; render(); return; }
-        if (t.dataset.copy) { copy(t.dataset.copy); return; }
+        if (t.dataset.copy) { copy(t.dataset.copy, t.dataset.html); return; }
         if (t.dataset.mode) {
             if (isHost()) { send({ t: "mode", mode: t.dataset.mode }); settings.createMode = t.dataset.mode; save(); }
             return;
@@ -4057,6 +4253,8 @@ ${SERVERS_CSS}
             if (a.nostr) startSession(Object.assign(nostrSession(a.code, a.relays), { snap: a.snap || null }));
             else startSession({ url: a.url, label: a.label, code: a.code, slot: a.slot });
         } else if (a) { settings.active = null; save(); }
+        joinFromLink();
+        window.addEventListener("hashchange", joinFromLink);
         log("loaded");
     }
     // run StremioSyncDebug() in the dev tools console

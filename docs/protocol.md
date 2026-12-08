@@ -76,7 +76,19 @@ The `id` in `hello` is per server and room: HMAC-SHA256, keyed with a secret see
 
 ## Invites
 
-An invite is `ss1.` followed by base64url of JSON: `{"s": "<server wss:// URL>", "c": "<room code>"}` for a server room, or `{"c": "<16-char room code>", "r": ["<relay wss:// URL>", …]}` for a Nostr room. It carries no server password. The plugin finds it anywhere in pasted text (regex `ss1\.[A-Za-z0-9_-]+`).
+An invite is a token of letters and digits. It carries no server password.
+
+**Token.** One number, written in base62 (`0-9A-Z a-z`, most significant first), built as `kind + 8 × (code + 31^16 × address)`:
+
+- `kind` (0–7): `0` a Nostr room on the public relays `wss://nostr.mom`, `wss://nos.lol`, `wss://relay.snort.social`, `wss://relay.primal.net` (fixed: kind 0 keeps meaning this list if the plugin's defaults change); `1` a Nostr room on its own relays; `2` a server at `wss://`; `3` a server at `ws://` (localhost only). `4`–`7` are unused and read as no invite.
+- `code`: the 16-character room code, as base-31 digits over `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, first character least significant.
+- `address`: empty for kind 0, otherwise the text after `wss://` or `ws://` (a server's `/ws` path left out; for kind 1 the relays joined by a separator), in bijective base 41 over `abcdefghijklmnopqrstuvwxyz0123456789.-:/` plus the separator (digits 1–41), first character least significant, so its length needs no field.
+
+On the public relays a token is at most 14 characters. An address with other characters (capitals in a path, a query) gets an old-style invite instead: `ss1.` followed by base64url of JSON, `{"s": "<server wss:// URL>", "c": "<room code>"}` for a server room or `{"c": "<16-char room code>", "r": ["<relay wss:// URL>", …]}` for a Nostr room. The plugin also never makes a token shorter than 10 characters, or one that reads as a room code (16 characters from the room code alphabet, in any case); those get the old form too.
+
+**Links.** Copy invite puts `Join my Stremio watch party: <link> <a line picked at random per room>` on the clipboard, where the link is `https://t6fb3m59.github.io/stremiosync/#<invite>`; apps that take rich text get the invite itself as the link's text. That page (repo `t6fb3m59/stremiosync`) opens `stremio:///?ss=<invite>`, which Stremio routes to `#/?ss=<invite>`; the plugin joins from there without asking, and clears the address. Browsers never send the part after `#`, so the invite never leaves the device: GitHub only sees that someone opened the page.
+
+**Reading.** The plugin takes an `ss1.` invite anywhere in the text (regex `ss1\.[A-Za-z0-9_-]+`), then a token after `stremiosync/#` or `?ss=`/`&ss=`. A token on its own counts only as the whole text, and when typing into the Invite field only when pasted, since typing a room code passes through valid tokens.
 
 ## HTTP
 
