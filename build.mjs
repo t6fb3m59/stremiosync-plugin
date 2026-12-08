@@ -1,0 +1,51 @@
+// Builds dist/StremioSync.plugin.js from src/ and assets/: node build.mjs [--version X.Y.Z]
+// Plain Node, no dependencies; the same input gives the same bytes on every system.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ROOT = dirname(fileURLToPath(import.meta.url));
+
+// in this order, inside the plugin's function
+export const MODULES = [
+    "base", "settings", "state", "links", "auth", "clock", "nostr", "player", "host-file", "start", "mpv-shell",
+    "controller", "sync", "gap", "card", "speed", "ui", "button", "prefs", "servers", "panel",
+];
+
+const read = (path) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n?/g, "\n");
+
+// one entry per line; blank lines are skipped
+export function lines(path) {
+    const out = read(path).split("\n").map((l) => l.trim()).filter(Boolean);
+    const seen = new Set();
+    for (const l of out) {
+        if (l.length > 100) throw new Error(`${path}: longer than 100 characters: ${l}`);
+        if (/[—·✓]/.test(l)) throw new Error(`${path}: no em dashes, middle dots or checkmarks: ${l}`);
+        const k = l.toLowerCase();
+        if (seen.has(k)) throw new Error(`${path}: repeated: ${l}`);
+        seen.add(k);
+    }
+    return out;
+}
+
+// a module's source with its assets filled in
+export function source(name) {
+    return read(`src/${name}.js`).replace(/INCLUDE_LINES\("([^"]+)"\)/g, (_, path) =>
+        "[\n" + lines(path).map((l) => "        " + JSON.stringify(l) + ",").join("\n") + "\n    ]");
+}
+
+export function build(version = "0.0.0") {
+    if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error("not a version: " + version);
+    const header = read("src/header.js");
+    if (!/^ \* @version 0\.0\.0$/m.test(header)) throw new Error("src/header.js needs a ` * @version 0.0.0` line");
+    return header.replace(/^ \* @version 0\.0\.0$/m, " * @version " + version)
+        + "(function () {\n" + MODULES.map(source).join("") + "})();\n";
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const i = process.argv.indexOf("--version");
+    const version = i > 0 ? process.argv[i + 1] : "0.0.0";
+    mkdirSync(join(ROOT, "dist"), { recursive: true });
+    writeFileSync(join(ROOT, "dist/StremioSync.plugin.js"), build(version));
+    console.log("dist/StremioSync.plugin.js " + version);
+}

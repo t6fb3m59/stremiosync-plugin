@@ -1,0 +1,290 @@
+    // --- the room button, docked in Stremio's bars (or the floating pill)
+    let hostEl = null, dock = null;
+    const hasClass = (el, prefix) => !!el && !!el.classList && [...el.classList].some((c) => c.startsWith(prefix));
+    const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
+    function dockTarget() {
+        if (isPlayer()) {
+            const box = [...document.querySelectorAll('[class*="control-bar-buttons-menu-container-"]')].find((b) => hasClass(b, "control-bar-buttons-menu-container-"));
+            if (box) return { box, kind: "player", sample: [...box.children].find((c) => hasClass(c, "control-bar-button-") && c !== dock) };
+        }
+        for (const nav of document.querySelectorAll('[class*="horizontal-nav-bar-container-"]')) {
+            if (!hasClass(nav, "horizontal-nav-bar-container-") || !shown(nav)) continue;
+            const box = [...nav.children].find((c) => hasClass(c, "buttons-container-"));
+            const before = () => [...box.children].find((c) => c !== dock && (hasClass(c, "menu-button-container-") || hasClass(c, "label-container-"))) || null;
+            if (box) return { box, kind: "nav", before, sample: [...box.children].find((c) => hasClass(c, "button-container-") && c !== dock && c !== before()) };
+        }
+        return null;
+    }
+    // "group" icon from Material Icons (Apache 2.0)
+    const GROUP_ICON = "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z";
+    function makeDock(t) {
+        const el = document.createElement("div");
+        el.id = "stremiosync-dock";
+        el.dataset.kind = t.kind;
+        el.setAttribute("role", "button");
+        el.tabIndex = -1;
+        const iconEl = t.sample && t.sample.querySelector("svg");
+        const iconCls = iconEl ? iconEl.getAttribute("class") || "" : "";
+        if (t.sample) el.className = t.sample.className.split(/\s+/).filter((c) => c && !/^(disabled|active|selected|open)$/.test(c)).join(" ");
+        else el.style.cssText = "display:flex;align-items:center;justify-content:center;width:3rem;height:3rem;cursor:pointer;color:#fff;";
+        el.style.position = "relative";
+        el.innerHTML = `<svg viewBox="0 0 24 24" class="${esc(iconCls)}"${iconCls ? "" : ' style="width:1.5rem;height:1.5rem"'}><path fill="currentColor" d="${GROUP_ICON}"/></svg>`
+            + `<span style="position:absolute;top:22%;right:20%;width:7px;height:7px;border-radius:50%;pointer-events:none;display:none"></span>`;
+        el.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
+        return el;
+    }
+    let paceEl = null;
+    function makePaceEl() {
+        const el = document.createElement("div");
+        el.id = "stremiosync-gap";
+        el.style.cssText = "display:none;align-self:center;flex:none;min-width:5.4em;padding:0 .35rem;text-align:right;"
+            + "font-size:1rem;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;color:inherit;white-space:nowrap;pointer-events:auto;cursor:pointer;user-select:none;transition:color 600ms ease";
+        bindGap(el);
+        return el;
+    }
+    function syncDock() {
+        const t = settings.dock !== "floating" ? dockTarget() : null;
+        if (t && t.kind === "player" && dock && dock.parentNode === t.box) {
+            if (!paceEl) paceEl = makePaceEl();
+            if (paceEl.parentNode !== t.box || paceEl.nextSibling !== dock) { t.box.insertBefore(paceEl, dock); paintPace(); }
+        } else if (paceEl && paceEl.isConnected) paceEl.remove();
+        if (!t) {
+            if (dock) { dock.remove(); dock = null; }
+            if (pill.hidden) { pill.hidden = false; render(); }
+            return;
+        }
+        if (dock && dock.parentNode === t.box && t.before) { const b = t.before(); if (dock.nextSibling !== b) t.box.insertBefore(dock, b); }
+        if (!dock || dock.parentNode !== t.box || dock.dataset.kind !== t.kind) {
+            if (dock) dock.remove();
+            dock = makeDock(t);
+            t.box.insertBefore(dock, t.before ? t.before() : t.box.firstChild);
+            pill.hidden = true;
+            render();
+            syncDock();
+        }
+    }
+    const anchor = () => (dock && dock.isConnected ? dock : pill);
+
+    function buildUI() {
+        const host = document.createElement("div");
+        host.id = "stremiosync-root";
+        hostEl = host;
+        document.documentElement.appendChild(host);
+        root = host.attachShadow({ mode: "open" });
+        // Stremio plays at 2x while a mouse button is held anywhere outside its control bar
+        host.addEventListener("mousedown", (e) => e.stopPropagation());
+        root.innerHTML = `<style>${CSS}</style><div class="pill" id="pill"><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
+        pill = root.getElementById("pill");
+        panel = root.getElementById("panel");
+        panel.addEventListener("animationend", (e) => { if (e.target === panel) panel.classList.remove("opening"); });
+        toasts = root.getElementById("toasts");
+        placePill();
+        makeDraggable();
+        uiBuilt = true;
+        // fade the pill with Stremio's player controls
+        let lastMove = Date.now(), lastKeepAwake = 0;
+        document.addEventListener("mousemove", () => { lastMove = Date.now(); syncIdle(); }, true);
+        const syncIdle = () => {
+            let hide = false;
+            if (!S.open && isPlayer()) {
+                hide = document.querySelector('[class*="player-container"]')
+                    ? !!document.querySelector('[class*="player-container"][class*="overlayHidden"],[class*="player-container"][class*="immersed"]')
+                    : Date.now() - lastMove > 3000;
+            }
+            pill.classList.toggle("dim", hide);
+            pill.classList.toggle("gone", hide && settings.idleLook === "invisible");
+            const overlayHidden = isPlayer() && !!document.querySelector('[class*="player-container"][class*="overlayHidden"],[class*="player-container"][class*="immersed"]');
+            panel.classList.toggle("ohide", S.open && inPlayerDock() && overlayHidden);
+            syncDock();
+            // in the player, live inside Stremio's player container and keep its controls up while open, like its menus
+            const pc = inPlayerDock() ? [...document.querySelectorAll('[class*="player-container-"]')].find((e) => hasClass(e, "player-container-")) : null;
+            const home = pc || document.documentElement;
+            if (hostEl.parentNode !== home) home.appendChild(hostEl);
+            if (pc && S.open && Date.now() - lastKeepAwake > 1000) {
+                lastKeepAwake = Date.now();
+                pc.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+            }
+        };
+        setInterval(syncIdle, 150);
+        // don't let the controls hide when the mouse leaves the window while the panel is open
+        const leftWindow = (e) => {
+            if (S.open && inPlayerDock() && !e.relatedTarget) e.stopImmediatePropagation();
+        };
+        ["mouseout", "mouseleave", "pointerout", "pointerleave"].forEach((t) => window.addEventListener(t, leftWindow, true));
+        window.addEventListener("resize", () => { placePill(); placePanel(); });
+        // closes on a click outside; a click on the video that closes it does nothing else
+        document.addEventListener("mousedown", (e) => {
+            if (!S.open) return;
+            const path = e.composedPath();
+            if (path.includes(hostEl) || (dock && path.includes(dock))) return;
+            const onControls = path.some((el) => el.classList && [...el.classList].some((c) => /^(control-bar-|nav-bar-layer|horizontal-nav-bar-|menu-layer|side-drawer|buttons-container)/.test(c)));
+            if (inPlayerDock() && !onControls) swallowNextClick();
+            toggle();
+        }, true);
+        function swallowNextClick() {
+            const until = Date.now() + 700;
+            const eat = (ev) => {
+                if (Date.now() > until) { off(); return; }
+                ev.stopPropagation(); ev.preventDefault();
+                if (ev.type === "click") setTimeout(off, 350);
+            };
+            const off = () => ["click", "dblclick"].forEach((t) => window.removeEventListener(t, eat, true));
+            ["click", "dblclick"].forEach((t) => window.addEventListener(t, eat, true));
+            setTimeout(off, 750);
+        }
+    }
+
+    function placePill() {
+        const p = settings.pill;
+        const w = pill.offsetWidth || 150, h = 36;
+        let x = p ? p.x : window.innerWidth - w - 24;
+        let y = p ? p.y : 76;
+        x = Math.max(8, Math.min(window.innerWidth - w - 8, x));
+        y = Math.max(8, Math.min(window.innerHeight - h - 8, y));
+        pill.style.left = x + "px"; pill.style.top = y + "px";
+    }
+    const inPlayerDock = () => !!(dock && dock.isConnected && dock.dataset.kind === "player");
+    function placePanel() {
+        if (!S.open) return;
+        const player = inPlayerDock();
+        panel.classList.toggle("inplayer", player);
+        if (player) {
+            // at the height of Stremio's player menus, centred over our button
+            const r = dock.getBoundingClientRect(), pw = panel.offsetWidth || 340;
+            const x = Math.min(window.innerWidth - pw - 16, Math.max(16, r.left + r.width / 2 - pw / 2));
+            panel.style.left = x + "px";
+            panel.style.right = panel.style.top = "auto";
+            panel.style.bottom = "calc(7.5rem + var(--safe-area-inset-bottom, 0px))";
+            return;
+        }
+        panel.style.right = "auto";
+        const r = anchor().getBoundingClientRect();
+        const pw = 340;
+        let x = Math.min(window.innerWidth - pw - 10, Math.max(10, r.right - pw));
+        const below = window.innerHeight - r.bottom;
+        panel.style.left = x + "px";
+        if (below > 300 || below > r.top) { panel.style.top = (r.bottom + 8) + "px"; panel.style.bottom = "auto"; }
+        else { panel.style.bottom = (window.innerHeight - r.top + 8) + "px"; panel.style.top = "auto"; }
+    }
+    function makeDraggable() {
+        let sx, sy, ox, oy, moved = false, down = false;
+        pill.addEventListener("pointerdown", (e) => { down = true; moved = false; sx = e.clientX; sy = e.clientY; const r = pill.getBoundingClientRect(); ox = r.left; oy = r.top; pill.setPointerCapture(e.pointerId); });
+        pill.addEventListener("pointermove", (e) => {
+            if (!down) return;
+            const dx = e.clientX - sx, dy = e.clientY - sy;
+            if (!moved && Math.hypot(dx, dy) < 5) return;
+            moved = true;
+            settings.pill = { x: ox + dx, y: oy + dy };
+            placePill(); placePanel();
+        });
+        pill.addEventListener("pointerup", () => { down = false; if (moved) save(); else toggle(); });
+    }
+    let panelAnim = 0;
+    function toggle() {
+        pill.classList.remove("dim", "gone"); S.open = !S.open;
+        const quick = inPlayerDock(), mine = ++panelAnim;
+        panel.classList.remove("opening", "closing");
+        if (S.open) {
+            panel.hidden = false;
+            void panel.offsetWidth; panel.classList.toggle("quick", quick); panel.classList.add("opening");
+        } else if (quick && !panel.hidden) {
+            panel.classList.add("closing");
+            setTimeout(() => { if (mine === panelAnim && !S.open) { panel.hidden = true; panel.classList.remove("closing"); } }, 100);
+        } else panel.hidden = true;
+        lastView = ""; render(); placePanel();
+        note("panel", S.open ? "opened" : "closed", "(" + (dock && dock.isConnected ? "docked in " + dock.dataset.kind : "floating") + ", " + view() + ")");
+    }
+
+    // important: shown even with notifications off
+    function toast(msg, important) {
+        if (!uiBuilt || (!important && settings.toasts === false)) return;
+        const t = document.createElement("div");
+        t.className = "toast"; t.textContent = msg;
+        toasts.appendChild(t);
+        while (toasts.children.length > 3) toasts.firstElementChild.remove();
+        setTimeout(() => t.remove(), 2800);
+    }
+
+    let copied = { text: null, until: 0 };
+    // Hide the room code blurs this made-up code, so unblurring a screenshot reveals nothing
+    let decoy = "";
+    const decoyCode = () => decoy || (decoy = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[b % 31]).join("").replace(/(.{4})(?=.)/g, "$1-"));
+    const copyLabel = (text, label) => copied.text === text && Date.now() < copied.until ? "Copied" : label;
+    // with html, apps that take rich paste get that, others the plain text
+    function copy(text, html) {
+        const done = () => { copied = { text, until: Date.now() + 1500 }; render(); setTimeout(render, 1600); };
+        const plain = () => navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+        if (!navigator.clipboard || !navigator.clipboard.writeText) fallbackCopy(text, done);
+        else if (html && navigator.clipboard.write && window.ClipboardItem) {
+            const item = new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) });
+            navigator.clipboard.write([item]).then(done, plain);
+        } else plain();
+    }
+    function fallbackCopy(text, done) {
+        const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+        try { document.execCommand("copy"); done(); } catch (e) { /* ignore */ } ta.remove();
+    }
+
+    let renderQueued = false;
+    function renderSoon() { if (!renderQueued) { renderQueued = true; requestAnimationFrame(() => { renderQueued = false; render(); }); } }
+
+    const BUSY_AFTER = 600;
+    function view() {
+        if (S.prefsOpen) return "prefs";
+        if (inRoom()) return "room";
+        // keep the form up for a moment while connecting, so a quick join goes straight to the room
+        if (S.session && Date.now() - (S.sessionAt || 0) < BUSY_AFTER && lastView.startsWith("idle")) return lastView;
+        if (S.session) return "busy";
+        return "idle:" + settings.tab;
+    }
+
+    // view change: resize first, then fade the content in
+    let swapT = 0;
+    function swapIn(from) {
+        const quick = inPlayerDock(), still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        clearTimeout(swapT);
+        panel.classList.remove("swap"); void panel.offsetWidth; panel.classList.toggle("quick", quick); panel.classList.add("swap");
+        const to = panel.offsetHeight;
+        if (!quick && !still && from > 0 && Math.abs(to - from) > 2) {
+            panel.style.transition = "none"; panel.style.height = from + "px"; void panel.offsetHeight;
+            panel.style.transition = "height 150ms cubic-bezier(.2,0,0,1)"; panel.style.height = to + "px";
+        }
+        swapT = setTimeout(() => { panel.style.height = ""; panel.style.transition = ""; panel.classList.remove("swap"); }, 400);
+    }
+    function render() {
+        if (!uiBuilt) return;
+        // highlighted while open, like Stremio's top-bar menus
+        if (dock) dock.classList.toggle("active", !!S.open && dock.dataset.kind === "nav");
+        syncSpeedButton(); // hiding it moves the room button
+        const dot = root.getElementById("pdot"), label = root.getElementById("plabel");
+        let cls = "dot", text = "Watch together";
+        if (inRoom() && S.conn === "connected") {
+            cls += " ok";
+            const n = S.room.members.length, w = S.room.members.filter((m) => m.inPlayer && m.same).length;
+            text = n + " in the room" + (w ? ", " + w + " watching" : "");
+        }
+        else if (S.session) { cls += " wait"; text = S.conn === "reconnecting" ? "Reconnecting…" : "Connecting…"; }
+        else if (S.conn === "error") { cls += " bad"; }
+        dot.className = cls; label.textContent = text;
+        if (dock) {
+            const color = { ok: "var(--action-color, rgba(34,179,101,1))", wait: "var(--warning-color, rgba(255,165,0,1))", bad: "var(--danger-color, rgba(220,38,38,1))" }[cls.split(" ")[1]];
+            const d = dock.lastElementChild;
+            d.style.display = color ? "block" : "none";
+            d.style.background = color || "";
+            d.style.boxShadow = color ? "0 0 6px " + color : "";
+            dock.title = text === "Watch together" ? text : "Watch together: " + text;
+        }
+        paintPace();
+        placePill();
+        if (!S.open) return;
+
+        const v = view();
+        if (v !== lastView) {
+            const swap = lastView !== "" && !panel.hidden, from = panel.offsetHeight;
+            lastView = v; buildView(v); updateDynamic(v); placePanel();
+            if (swap) swapIn(from);
+        }
+        updateDynamic(v);
+        placePanel();
+    }
+

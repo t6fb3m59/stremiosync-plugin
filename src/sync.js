@@ -1,0 +1,467 @@
+    // --- sync engine
+    let lastSeekFix = 0, last = null;
+    // the room state this player was put in place for; after that, gaps are caught up rather than seeked
+    let positionedSeq = null, rdySent = null, lastPicking = false;
+    let curKey = "", sentKey = null, warnedKey = null, lastStatus = 0;
+    const hooked = new WeakSet();
+    let followPending = false, followOnWelcome = false;
+    let visit = { key: null, since: 0, joined: false, settled: false };
+    let pending = { paused: null, pausedAt: 0, pos: null, posAt: 0 };
+
+    function sameMedia() {
+        const rk = S.room && S.room.media && S.room.media.key, key = mediaKey();
+        return !!key && (rk === key || (!rk && isHost()));
+    }
+    // leave the player alone between streams and at the end
+    const BRIDGE = "stremio-shell-bridge-video";
+    // the bridge always says it's loaded: mpv's own reports on the shell channel say whether it is
+    const mpvSays = (v) => v.id === BRIDGE && !!mpvShell && mpvShell.active;
+    const readyOf = (v) => !v ? 0 : mpvSays(v) ? mpvShell.readyState : typeof v.readyState === "number" ? v.readyState : 4;
+    const seekingOf = (v) => !!v && (!!v.seeking || (mpvSays(v) && mpvShell.seeking));
+    const betweenStreams = (v) => !!v && typeof HTMLMediaElement !== "undefined" && v instanceof HTMLMediaElement &&
+        v.id !== BRIDGE && (!v.currentSrc || v.readyState === 0);
+    const atEnd = (v) => !!v && (v.ended === true ||
+        (v.paused && v.duration > 0 && isFinite(v.duration) && (v.currentTime || 0) >= v.duration - 0.5));
+    const pastEnd = (v, pos) => !!v && v.duration > 0 && isFinite(v.duration) && pos >= v.duration - 0.5;
+
+    // follow the host to their title
+    function maybeFollow() {
+        if (!followPending || !settings.autoFollow || isHost() || !S.room || !S.room.media) return;
+        const key = S.room.media.key, page = titlePage(key);
+        if (!page) return;
+        followPending = false;
+        if (mediaKey() === key || onTitlePage(key)) return;
+        openTitle(key);
+    }
+    // whether any of your add-ons can show this title, as Stremio decides for its title page; null when it can't be told
+    async function addonsKnow(key) {
+        try {
+            const core = stremioCore();
+            if (!core) return null;
+            const ctx = await core.getState("ctx");
+            const addons = ctx && ctx.profile && ctx.profile.addons;
+            if (!Array.isArray(addons)) return null;
+            const type = key.split("/")[0], id = decodeURIComponentSafe(key.split("/")[1] || "");
+            const fits = (types, prefixes) => Array.isArray(types) && types.includes(type) && (!Array.isArray(prefixes) || prefixes.some((x) => id.startsWith(x)));
+            return addons.some((a) => {
+                const m = a && a.manifest;
+                return !!m && Array.isArray(m.resources) && m.resources.some((r) => r === "meta" ? fits(m.types, m.idPrefixes)
+                    : !!r && r.name === "meta" && fits(r.types || m.types, r.idPrefixes || m.idPrefixes));
+            });
+        } catch (e) { return null; }
+    }
+    let opening = null, lastFollow = false;
+    function openTitle(key) {
+        const page = titlePage(key);
+        if (!page || opening === key) return; // one at a time: a second would pull you off what the first opened
+        opening = key;
+        addonsKnow(key).then((known) => {
+            opening = null;
+            if (!S.room || !S.room.media || S.room.media.key !== key || mediaKey() === key) return; // moved on, or already there
+            if (known === false) titleUnknown(key, true);
+            else goOpenTitle(key, page);
+        });
+    }
+    function goOpenTitle(key, page) {
+        if (S.open) toggle();
+        noteVolume(getVideo());
+        if (lastVolume) carryVolume = { ...lastVolume, key, until: Date.now() + 120000 };
+        pick = settings.autoSource ? { key, since: Date.now(), firstLinkAt: 0, done: false } : null;
+        arrivedFromRoom = { key, at: Date.now() };
+        goToTitle(key, page);
+        const name = (S.room && S.room.media && S.room.media.title) || "the host's title";
+        if (settings.autoSource) showCover(key, name);
+        else toast("Opening " + name + ": pick a source (the host's file is marked)");
+    }
+
+    // the cover hides the title page while we look for the host's file; lifted on play, no match, 20 s, Escape or leaving
+    let cover = null;
+    function showCover(key, name) {
+        if (!uiBuilt) return;
+        // moved out of the player, which is about to go
+        if (hostEl.parentNode !== document.documentElement) document.documentElement.appendChild(hostEl);
+        const el = root.getElementById("cover");
+        el.querySelector(".cover-title").textContent = name;
+        el.querySelector(".cover-sub").textContent = "Finding the host's file in your sources…";
+        el.hidden = false; el.classList.remove("leaving");
+        cover = { key, since: Date.now() };
+        const b = el.querySelector('[data-a="showsources"]');
+        if (!b.__wired) { b.__wired = true; b.addEventListener("click", (e) => { e.stopPropagation(); if (pick) pick.done = true; hideCover("you asked to see the sources"); }); }
+    }
+    function hideCover(why) {
+        if (!cover || !uiBuilt) return;
+        cover = null;
+        const el = root.getElementById("cover");
+        el.classList.add("leaving");
+        setTimeout(() => { if (!cover) { el.hidden = true; el.classList.remove("leaving"); } }, 250);
+        if (why) note("cover lifted: " + why);
+    }
+    function syncCover() {
+        if (!cover) return;
+        if (!inRoom()) return hideCover("you left the room");
+        const h = location.hash;
+        if (isPlayer()) return hideCover("the host's file is playing");
+        if (!(h === "#/" || h === "" || onTitlePage(cover.key))) return hideCover("you went elsewhere");
+        if (!pick || pick.key !== cover.key) return hideCover("the room moved on");
+        if (Date.now() - cover.since > 20000) { pick.done = true; toast("Your add-ons are taking long: pick a source to watch along"); return hideCover("add-ons too slow"); }
+    }
+    setInterval(syncCover, 200);
+    window.addEventListener("keydown", (e) => { if (cover && e.key === "Escape" && e.isTrusted) { e.stopImmediatePropagation(); e.preventDefault(); if (pick) pick.done = true; hideCover("you asked to see the sources"); } }, true);
+
+    // from the player, go home first: opening a title page straight away can leave its sources loading forever
+    let titleNav = 0;
+    // Stremio's core has closed the player (or can't be read)
+    const playerGone = async () => { if (isPlayer()) return false; const p = await coreState("player"); return !(p && p.selected); };
+    let following = null;
+    function goToTitle(key, page, retry) {
+        const nav = ++titleNav;
+        following = { key, since: Date.now() };
+        const arrive = () => {
+            if (nav !== titleNav) return;
+            if (pick && pick.key === key) pick.since = Date.now();
+            if (arrivedFromRoom && arrivedFromRoom.key === key) arrivedFromRoom.at = Date.now();
+            location.hash = page.slice(1);
+            if (retry) return;
+            // Stremio sometimes never loads a title page opened right after the player: one more try
+            setTimeout(async () => {
+                if (nav !== titleNav || !onTitlePage(key)) return;
+                const src = await readSources(key);
+                if (nav !== titleNav || !onTitlePage(key) || src.links.length || src.answered) return;
+                note("title page still without sources after 6 s → opening it again");
+                goToTitle(key, page, true);
+            }, 6000);
+        };
+        if (!isPlayer() && !retry) { arrive(); return; }
+        note(retry ? "reopening the title page" : "leaving the player first, then opening the title");
+        location.hash = "/";
+        const wait = async () => {
+            if (nav !== titleNav) return;
+            if (await playerGone()) { arrive(); return; }
+            setTimeout(wait, 100);
+        };
+        setTimeout(wait, 100);
+    }
+
+    // the title open when the plugin loaded, until the first navigation: its load came before us
+    let bootKey = null, opened = { key: null, at: 0 };
+    window.addEventListener("hashchange", () => { bootKey = null; });
+    function currentVisit() {
+        const key = mediaKey();
+        if (visit.key !== key) {
+            const rk = S.room && S.room.media && S.room.media.key;
+            // joined: the room was already on this title
+            // when the title was opened: a new room's visit starts afresh on the same video
+            if (opened.key !== key) opened = { key, at: Date.now() };
+            visit = { key, since: Date.now(), openedAt: opened.at, joined: !!(key && inRoom() && S.rs && rk === key), settled: false, atBoot: !!key && key === bootKey };
+            pending = { paused: null, pausedAt: 0, pos: null, posAt: 0 };
+            appliedRate = null; rateQueue = [];
+            if (key) note("entered", key, "→", visit.joined ? "the room's title" : "a title the room isn't on", S.rs ? "(room " + (S.rs.paused ? "paused" : "playing") + ")" : "");
+        }
+        return visit;
+    }
+    const isOurSeek = (t) => pending.pos !== null && Math.abs(t - pending.pos) < 3;
+    const hostStarting = () => isHost() && !visit.joined && !visit.settled;
+    // the host's new title has reached Stremio's start and is playing (or has been steady for 2.5 s)
+    function hostStartReady(v, vis) {
+        if (betweenStreams(v) || atEnd(v) || seekingOf(v)) return false;
+        const t = v.currentTime || 0;
+        // Stremio's start in this visit, since the room began: settled once the player is there
+        const L = load && load.vis === vis && !load.controlled && load.at >= (S.sessionAt || 0) ? load : null;
+        const intended = L && L.intended !== null ? L.intended : 0;
+        if (L && L.holdStart) return readyOf(v) >= 3 && Math.abs(t - intended) < 1.5;
+        if (L) return (readyOf(v) >= 3 || !v.paused) && t > intended - 1.5;
+        // a video already open when the room began, or when the plugin loaded: as soon as it's loaded
+        if (vis.openedAt < (S.sessionAt || 0) || vis.atBoot) return readyOf(v) >= 3 || !v.paused;
+        // otherwise its load is still to come (the last title's video can still be playing), unless there's no controller to see it
+        return !ctl && (readyOf(v) >= 3 || !v.paused);
+    }
+
+    // in a paused room, pause any play we didn't start inside its own play event
+    function holdPaused(v) {
+        const vis = currentVisit(), rk = S.room && S.room.media && S.room.media.key;
+        if (v.paused || !vis.joined || !inRoom() || !S.rs || !S.rs.paused || rk !== vis.key) return;
+        if (catchingUp() || (pending.paused === false && Date.now() - pending.pausedAt < 3000)) return;
+        note("play held (paused)");
+        pending.paused = true; pending.pausedAt = Date.now();
+        try { v.autoplay = false; v.pause(); } catch (e) { /* ignore */ }
+    }
+    // new web players start at full volume: carry the volume over when we open the title
+    let lastVolume = null, carryVolume = null;
+    function noteVolume(v) {
+        if (carryVolume || !inRoom() || !v || v.id === BRIDGE || !(v instanceof HTMLMediaElement) || v.readyState < 1) return;
+        lastVolume = { volume: v.volume, muted: v.muted };
+    }
+    function restoreVolume(v) {
+        const c = carryVolume;
+        if (!c || v.id === BRIDGE || !(v instanceof HTMLMediaElement)) return;
+        if (Date.now() > c.until) { carryVolume = null; return; }
+        if (mediaKey() !== c.key) return;
+        const apply = () => {
+            if (carryVolume !== c || mediaKey() !== c.key) return;
+            carryVolume = null;
+            if (Math.abs(v.volume - c.volume) < 0.005 && v.muted === c.muted) return;
+            v.volume = c.volume; v.muted = c.muted;
+            note("kept your volume at " + Math.round(c.volume * 100) + "%" + (c.muted ? ", muted" : "") + " (a new player opened for the room's title)");
+        };
+        if (v.readyState >= 1) apply(); else v.addEventListener("loadedmetadata", apply, { once: true });
+    }
+    // web player: position from the shown frame, which is more precise than currentTime
+    const frames = new WeakMap();
+    function watchFrames(v) {
+        if (frames.has(v) || typeof v.requestVideoFrameCallback !== "function") return;
+        frames.set(v, null);
+        const onFrame = (now, md) => {
+            frames.set(v, { media: md.mediaTime, at: typeof md.presentationTime === "number" ? md.presentationTime : now });
+            try { v.requestVideoFrameCallback(onFrame); } catch (e) { /* gone */ }
+        };
+        try { v.requestVideoFrameCallback(onFrame); } catch (e) { /* not supported */ }
+    }
+    // players that report positions in steps (the mpv stand-in): extrapolate from the last report
+    const reported = new WeakMap();
+    function noteReport(v) {
+        try {
+            const t = v.currentTime || 0, r = reported.get(v);
+            if (!r || t !== r.t) reported.set(v, { t, at: performance.now() });
+        } catch (e) { /* ignore */ }
+    }
+    function posOf(v) {
+        const f = frames.get(v);
+        if (f && !v.paused && !v.seeking) {
+            const age = performance.now() - f.at;
+            if (age >= 0 && age < 250) return f.media + age / 1000 * (realRate(v));
+        }
+        const t = v.currentTime || 0, r = reported.get(v);
+        if (r && r.t === t && !v.paused && !seekingOf(v) && readyOf(v) >= 3) {
+            const age = performance.now() - r.at;
+            if (age >= 0 && age < 1000) return t + age / 1000 * realRate(v);
+        }
+        return t;
+    }
+    function hook(v) {
+        if (hooked.has(v)) return;
+        hooked.add(v);
+        watchFrames(v);
+        v.addEventListener("timeupdate", () => noteReport(v));
+        // no frame callbacks: sample every animation frame instead
+        if (v.id === BRIDGE || typeof v.requestVideoFrameCallback !== "function") {
+            const sample = () => { if (!v.isConnected) return; noteReport(v); requestAnimationFrame(sample); };
+            requestAnimationFrame(sample);
+        }
+        guardRate(v);
+        restoreVolume(v);
+        v.addEventListener("play", () => holdPaused(v));
+        v.addEventListener("playing", () => holdPaused(v));
+        const kick = () => setTimeout(tick, 0);
+        ["play", "pause", "seeked"].forEach(e => v.addEventListener(e, kick));
+    }
+    new MutationObserver((records) => {
+        if (!isPlayer()) return;
+        for (const r of records) for (const n of r.addedNodes) {
+            const vids = n.nodeName === "VIDEO" ? [n] : n.querySelectorAll ? n.querySelectorAll("video") : [];
+            for (const v of vids) {
+                if (v.id === "stremio-shell-bridge-video") continue;
+                const vis = currentVisit();
+                if (vis.joined && S.rs && S.rs.paused) { try { v.autoplay = false; } catch (e) { /* ignore */ } }
+                holdPaused(v);
+                // deferred: the mpv stand-in gets its id right after it's added
+                setTimeout(() => { if (v.isConnected && v.id !== "stremio-shell-bridge-video") hook(v); }, 0);
+            }
+        }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+
+    function applyPlay(v, shouldPause) {
+        pending.paused = !!shouldPause; pending.pausedAt = Date.now();
+        if (stremioCommand("paused", !!shouldPause)) return;
+        try {
+            if (shouldPause) v.pause();
+            else { const p = v.play(); if (p && p.catch) p.catch(() => { }); }
+        } catch (e) { /* ignore */ }
+    }
+    function applySeek(v, pos) {
+        note("seeking your player", fmt(v.currentTime || 0), "→", fmt(pos), "(room position)");
+        pending.pos = Math.max(0, pos); pending.posAt = Date.now();
+        lastSeekFix = Date.now();
+        positionedSeq = S.rs ? S.rs.seq : null;
+        if (stremioCommand("time", Math.round(Math.max(0, pos) * 1000))) return; // ms
+        ourTimeWrite = true;
+        try { v.currentTime = Math.max(0, pos); } catch (e) { /* ignore */ } finally { ourTimeWrite = false; }
+    }
+
+    function enforce(fromServer) {
+        const v = getVideo();
+        if (!v || !S.rs || !inRoom() || !sameMedia()) return;
+        currentVisit();
+        if (hostStarting()) return;
+        if (betweenStreams(v) || atEnd(v)) return;
+        const now = Clock.mono();
+        const exp = expectedPos(now);
+        if (pastEnd(v, exp)) return;
+        // the room waits for us: play on (faster) up to its position
+        if (catchingUp()) { catchUpTo(v, S.rs.pos); return; }
+        if (!S.rs.paused && S.rs.at > now + 2) { awaitStart(v, now); return; }
+        if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
+        // a seek to this spot is already on its way (the player still shows where it was)
+        const seekUnderway = pending.pos !== null && Date.now() - pending.posAt < 5000 && Math.abs(pending.pos - exp) < 1;
+        const drift = seekUnderway ? 0 : posOf(v) - exp;
+        const buffering = !v.paused && readyOf(v) < 3;
+        const bigLimit = S.rs.paused ? pausedLimit(v) : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
+        const base = S.rs.rate || 1;
+        // behind only because of loading at this spot: catch up instead of seeking again
+        const loadingGap = !S.rs.paused && positionedSeq === S.rs.seq && drift < 0 && -drift <= jumpLimit();
+        // too far behind: the room is about to wait for us
+        const roomWaitsForMe = !S.rs.paused && positionedSeq === S.rs.seq && drift < 0 && maxDiffNow() > 0 && -drift > maxDiffNow() && !((S.room && S.room.excused) || []).includes(S.you);
+        if (roomWaitsForMe) { catchup(v, drift, now, base); return; }
+        if (Math.abs(drift) > bigLimit && !loadingGap && (fromServer || Date.now() - lastSeekFix > 2500) && !(buffering && !fromServer)) {
+            applySeek(v, exp);
+            catchupOff(v);
+        } else {
+            if (Math.abs(drift) <= bigLimit) positionedSeq = S.rs.seq;
+            catchup(v, S.rs.paused || buffering ? 0 : drift, now, base);
+        }
+        // the room's pace, unless catch-up is adjusting the speed
+        const pace = (S.rs && S.rs.rate) || 1;
+        if (!nudged && Math.abs(realRate(v) - pace) > 0.001) { note("room speed", pace + "x"); setRate(v, pace); }
+    }
+
+    // how far off a paused player may be: 0.4 s (a seek can make a browser player reload); mpv seeks paused cheaply,
+    // and its loads start at whole seconds, so it's put exactly in place
+    const pausedLimit = (v) => v.id === BRIDGE || v === mpvShell ? 0.1 : 0.4;
+    // scheduled start: hold paused at the start and play at the agreed moment
+    let startTimer = null;
+    function awaitStart(v, now) {
+        if (!v.paused) applyPlay(v, true);
+        if (Math.abs(posOf(v) - S.rs.pos) > pausedLimit(v)) applySeek(v, S.rs.pos);
+        const seq = S.rs.seq, at = S.rs.at;
+        if (startTimer && startTimer.seq === seq && Math.abs(startTimer.at - at) < 1) return;
+        if (startTimer) clearTimeout(startTimer.id);
+        startTimer = { seq, at, id: setTimeout(() => {
+            startTimer = null;
+            if (!S.rs || S.rs.paused || S.rs.seq !== seq) return;
+            const p = getVideo();
+            if (p && p.paused) { applyPlay(p, false); note("started together with the room"); settleAfterLoad(); } // a player can take a moment to start
+            enforce(false);
+        }, Math.max(0, at - now)) };
+    }
+
+    const maxDiffNow = () => (inRoom() && S.room && S.room.maxDiff > 0 ? S.room.maxDiff : 0);
+    const catchingUp = () => !!(S.rs && S.rs.hold && S.rs.catchup && (S.rs.waiting || []).includes(S.you));
+    // play on faster up to where the room waits, then stop there
+    function catchUpTo(v, target) {
+        const t = posOf(v), gap = target - t, base = S.rs.rate || 1;
+        if (gap > 0.3) {
+            if (v.paused) applyPlay(v, false);
+            setRate(v, base * (gap > 1.5 ? 1.25 : 1.1)); nudged = { v, base };
+            catchupOn = true;
+            setPace(1, gap, "everyone is waiting for you");
+        } else {
+            catchupOff();
+            if (!v.paused) applyPlay(v, true);
+            if (Math.abs(t - target) > 0.4) applySeek(v, target);
+        }
+    }
+
+    // catch-up after 1.5 s beyond the threshold, at 1.1x (1.25x when far behind) until within 0.06 s.
+    // Ahead has no tolerance: eased back at 0.9x from 0.05 s ahead until in step.
+    const CATCHUP_DONE = 0.06, CATCHUP_AFTER_MS = 1500, AHEAD_START = 0.05, AHEAD_DONE = 0.02;
+    const catchupAt = () => { const n = Number(settings.catchupAt); return isFinite(n) && n > 0 ? n : 1; };
+    const jumpLimit = () => { const n = Number(settings.jumpBehind); return isFinite(n) && n > 0 ? n : Infinity; };
+    const catchupRate = (drift) => drift > 0 ? 0.9 : drift < -1.5 ? 1.25 : 1.1;
+    let catchupOn = false, catchupSince = 0, nudged = null;
+    // gap readout: hold to catch up while held, click to jump; both aim for 0
+    const MANUAL_DONE = 0.03;
+    let holdCatch = false, holdAuto = false, jumpCatch = false, jumpCatchUntil = 0, jumpSettleAt = 0, jumpSteadySince = 0;
+    // close what loading after a seek costs, down to 0 (see catchup)
+    function settleAfterLoad() { jumpCatch = true; jumpCatchUntil = Date.now() + 30000; jumpSettleAt = Date.now() + 300; jumpSteadySince = 0; }
+    function catchup(v, drift, now, base) {
+        const a = Math.abs(drift);
+        if (jumpCatch && Date.now() > jumpCatchUntil) { jumpCatch = false; note("catching up after the jump: given up after 30 s"); catchupOff(v); return; }
+        if (holdCatch || jumpCatch) {
+            if (drift === 0 && !S.rs.paused) return; // loading after a jump
+            if (jumpCatch && (Date.now() < jumpSettleAt || seekingOf(v) || readyOf(v) < 3)) return; // judge once the jump has loaded
+            if (a <= MANUAL_DONE) {
+                // after a jump, done once steady for 2 s: a fresh seek often stutters while its buffer fills
+                if (jumpCatch && !jumpSteadySince) jumpSteadySince = Date.now();
+                if (jumpCatch && Date.now() - jumpSteadySince >= 2000) { jumpCatch = false; note("caught up with the room after the jump"); }
+                catchupOff(v);
+                return;
+            }
+            jumpSteadySince = 0;
+            catchupOn = true;
+            setPace(drift < 0 ? 1 : -1, a);
+            setRate(v, base * catchupRate(drift));
+            nudged = { v, base };
+            return;
+        }
+        if (catchupOn) {
+            if (drift > 0 ? drift <= AHEAD_DONE : a < CATCHUP_DONE || drift === 0) { catchupOff(v); return; }
+            setPace(drift < 0 ? 1 : -1, a);
+            setRate(v, base * catchupRate(drift));
+            nudged = { v, base };
+            return;
+        }
+        // behind within the threshold (or barely ahead) the player is never touched
+        if (drift > 0 ? drift <= AHEAD_START : a <= catchupAt()) { catchupSince = 0; if (nudged) restoreRate(); return; }
+        if (nudged) restoreRate();
+        if (!catchupSince) { catchupSince = now; return; }
+        if (now - catchupSince < CATCHUP_AFTER_MS || !uiBuilt) return;
+        catchupOn = true;
+        setPace(drift < 0 ? 1 : -1, a);
+        setRate(v, base * catchupRate(drift));
+        nudged = { v, base };
+    }
+    function restoreRate() {
+        if (!nudged) return;
+        const n = nudged; nudged = null;
+        try { setRate(n.v, n.base, true); } catch (e) { /* ignore */ }
+    }
+    function catchupOff() { if (catchupOn) { catchupOn = false; setPace(0); } catchupSince = 0; restoreRate(); }
+    const gapReady = () => { const v = getVideo(); return v && S.rs && inRoom() && sameMedia() && !catchingUp() ? v : null; };
+    function gapJump() {
+        const v = gapReady();
+        if (!v) return;
+        note("your gap clicked: jumping to the room");
+        holdCatch = false; jumpCatch = false; catchupOff(v);
+        applySeek(v, S.rs.paused ? S.rs.pos : expectedPos(Clock.mono()));
+        if (!S.rs.paused) settleAfterLoad();
+        paintPace();
+    }
+    function gapHoldStart() {
+        const v = gapReady();
+        if (!v || S.rs.paused) return;
+        note("your gap held: catching up while held");
+        holdAuto = catchupOn && !jumpCatch; // an automatic catch-up was already running
+        jumpCatch = false; holdCatch = true;
+        enforce(false);
+    }
+    function gapHoldEnd() {
+        if (!holdCatch) return;
+        holdCatch = false;
+        if (holdAuto && catchupOn) { note("your gap let go: back to the automatic catch-up"); return; } // it finishes as it would have
+        note("your gap let go: catching up stopped");
+        catchupOff(getVideo());
+    }
+    const GAP_TIP = "Click: jump to the room. Hold: catch up while held.";
+    // click or hold (400 ms, like Stremio) on the gap readout
+    function bindGap(el) {
+        if (el.__gap) return;
+        el.__gap = true;
+        let t = null, held = false;
+        const stop = (e) => { e.stopPropagation(); };
+        const release = () => { clearTimeout(t); t = null; if (held) { held = false; gapHoldEnd(); } };
+        el.addEventListener("pointerdown", (e) => {
+            stop(e);
+            if (e.button !== 0) return;
+            held = false; clearTimeout(t);
+            try { el.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } // let go anywhere: still the release
+            t = setTimeout(() => { t = null; held = true; gapHoldStart(); }, 400);
+        });
+        el.addEventListener("pointerup", (e) => {
+            stop(e);
+            if (t) { clearTimeout(t); t = null; gapJump(); return; }
+            release();
+        });
+        el.addEventListener("pointercancel", release);
+        el.addEventListener("lostpointercapture", release);
+        ["click", "dblclick", "mousedown", "mouseup"].forEach((ev) => el.addEventListener(ev, stop));
+    }
+

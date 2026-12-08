@@ -4,7 +4,7 @@
 
 | Piece | Runs where | Job |
 |---|---|---|
-| `StremioSync.plugin.js` (this repository) | Inside Stremio Enhanced (main world of `https://web.stremio.com`) | UI; watches the `<video>` element; connects to the server; clock sync; applies room state |
+| `StremioSync.plugin.js` (built from this repository's `src/`) | Inside Stremio Enhanced (main world of `https://web.stremio.com`) | UI; watches the `<video>` element; connects to the server; clock sync; applies room state |
 | Public Nostr relays | Run by others; the plugin uses a few at once | Forward encrypted, ephemeral events between the members of a server-less room |
 | [`stremiosync-server`](https://github.com/t6fb3m59/stremiosync-server), optional: the lightweight alternative to Nostr, not end-to-end encrypted | An Alpine container: Docker Compose on a NAS, or the Helm chart on Kubernetes | Rooms by code; one authoritative play state per room; members and permissions |
 | Your TLS front (reverse proxy, tunnel, Ingress, …) | In front of the server | A certificate the browser trusts; turns the plugin's `wss://` into plain HTTP for the server |

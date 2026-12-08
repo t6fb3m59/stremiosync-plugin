@@ -1,0 +1,179 @@
+    // --- Stremio's player controller
+    // every player command goes through its dispatch; in a room we wrap it and let commands through, change them or drop them
+    let ctl = null, ctlDispatch = null, ourCommand = false, inStremioCommand = false, ourTimeWrite = false;
+    let loadedAt = 0, lastInputAt = 0;
+    const stremioWants = { speed: null };
+    ["pointerdown", "keydown"].forEach((t) => window.addEventListener(t, (e) => { if (e.isTrusted) lastInputAt = Date.now(); }, true));
+    const ctlActive = () => !!ctl && isPlayer();
+    // from here, falling behind is caught up rather than seeked
+    const startApplied = (d) => { if (d && d.controlled && S.rs) positionedSeq = S.rs.seq; };
+    function adoptController(obj, fn) {
+        // the next episode reuses the controller, already wrapped: keep its wrapper
+        if (fn && fn.__stremiosyncOrig) { ctl = obj; ctlDispatch = fn.__stremiosyncOrig; return; }
+        ctl = obj; ctlDispatch = fn;
+        const wrapped = function (action, options) { return gateCommand(this, action, options, fn); };
+        wrapped.__stremiosyncOrig = fn;
+        Object.defineProperty(obj, "dispatch", { configurable: true, writable: true, enumerable: true, value: wrapped });
+        note("Stremio's player controller found: its commands go through the room's rules in a room");
+    }
+    const isController = (obj, fn) => !!obj && typeof obj.on === "function" && typeof fn === "function" && /setProp/.test(String(fn)) && /commandName|command/.test(String(fn));
+    // set while the player page is open and its controller not yet found
+    let disarmTrap = () => {};
+    function armControllerTrap() {
+        const P = Object.prototype;
+        if (Object.getOwnPropertyDescriptor(P, "dispatch")) return;
+        const disarm = disarmTrap = () => { disarmTrap = () => {}; const d = Object.getOwnPropertyDescriptor(P, "dispatch"); if (d && d.set === trapSet) delete P.dispatch; };
+        function trapSet(fn) {
+            // the constructor's dispatch assignment lands here; only Stremio's controller gets wrapped
+            Object.defineProperty(this, "dispatch", { configurable: true, writable: true, enumerable: true, value: fn });
+            // players built inside a command are the controller's inner ones, not the controller
+            if (!inStremioCommand && isController(this, fn)) { disarm(); adoptController(this, fn); }
+        }
+        Object.defineProperty(P, "dispatch", { configurable: true, enumerable: false, get() { return undefined; }, set: trapSet });
+    }
+    // a player that was already open: found through React's fiber
+    function findController() {
+        const root = document.querySelector('[class*="player-container"]');
+        if (!root) return null;
+        const seen = new Set();
+        for (const el of [root, ...root.querySelectorAll("*")]) {
+            const k = Object.keys(el).find((x) => x.startsWith("__reactFiber$"));
+            if (!k) continue;
+            for (let f = el[k]; f && !seen.has(f); f = f.return) {
+                seen.add(f);
+                for (let h = f.memoizedState; h && typeof h === "object" && "next" in h; h = h.next) {
+                    const st = h.memoizedState, c = st && typeof st === "object" && "current" in st ? st.current : null;
+                    if (c && typeof c.dispatch === "function" && typeof c.destroy === "function" && typeof c.on === "function") return c;
+                }
+            }
+        }
+        return null;
+    }
+    function syncController() {
+        if (!isPlayer()) { ctl = null; ctlDispatch = null; disarmTrap(); return; }
+        if (ctl) return;
+        const c = findController();
+        if (c) adoptController(c, c.dispatch);
+    }
+    window.addEventListener("hashchange", () => {
+        ctl = null; ctlDispatch = null;
+        if (!isPlayer()) { disarmTrap(); return; }
+        // the next episode keeps the player open, and its controller
+        const c = findController();
+        if (c && c.dispatch && c.dispatch.__stremiosyncOrig) adoptController(c, c.dispatch);
+        else armControllerTrap();
+    });
+    if (isPlayer()) setTimeout(syncController, 0);
+    // our own command, through Stremio so its controls stay in step. false: no controller
+    function stremioCommand(propName, propValue) {
+        if (!ctlActive() || !ctlDispatch) return false;
+        ourCommand = true;
+        try { ctlDispatch.call(ctl, { type: "setProp", propName, propValue }); } catch (e) { log("command", e); } finally { ourCommand = false; }
+        return true;
+    }
+    const roomGate = () => inRoom() && !!S.rs && sameMedia();
+    function gateCommand(self, action, options, orig) {
+        let called = false;
+        const pass = (a) => { called = true; inStremioCommand = true; try { return orig.call(self, a, options); } finally { inStremioCommand = false; } };
+        if (ourCommand || !action || typeof action !== "object") return pass(action);
+        try {
+            if (action.type === "command" && action.commandName === "load") { loadedAt = Date.now(); return pass(startCommand(action)); }
+            if (action.type !== "setProp") return pass(action);
+            const name = action.propName, val = action.propValue;
+            if (name === "playbackSpeed") {
+                // the first speed after a load is Stremio restoring its saved speed; use the room's pace instead
+                const restore = !!loadedAt && lastInputAt < loadedAt;
+                loadedAt = 0;
+                if (!restore) stremioWants.speed = val;
+                if (!roomGate()) return pass(action);
+                if (restore) return pass(Object.assign({}, action, { propValue: S.rs.rate || 1 }));
+                const r = userRate(val, getVideo());
+                if (r === null || r === val) return pass(action);
+                return pass(Object.assign({}, action, { propValue: r }));
+            }
+            if (name !== "paused" && name !== "time") return pass(action);
+            if (!roomGate()) return pass(action);
+            const v = getVideo();
+            if (!v) return pass(action);
+            if (name === "paused") {
+                const type = val ? "pause" : "play";
+                if (waitLocked()) { pulseWait(); note("your", type, "does nothing: the room is waiting"); return undefined; }
+                if (!canControl()) { note("your", type, "refused: only the host controls playback"); toast("Only the host controls playback", true); return undefined; }
+                const playing = !S.rs.paused || catchingUp();
+                if ((type === "play") === playing) return pass(action);
+                note("you pressed", type);
+                const r = localAction(type, v, { viaStremio: true });
+                if (r && r.held) return undefined; // the room's scheduled start plays it
+                pending.paused = !!val; pending.pausedAt = Date.now();
+                return pass(action);
+            }
+            if (!canControl()) { note("your seek refused: only the host controls playback"); toast("Only the host controls playback", true); return undefined; }
+            const pos = Math.max(0, Number(val) || 0) / 1000; // ms
+            note("you skipped to", fmt(pos));
+            pending.pos = pos; pending.posAt = Date.now();
+            localAction("seek", v, { pos, viaStremio: true });
+            return pass(action);
+        } catch (e) {
+            if (called) throw e; // Stremio's own error: never run its command twice
+            log("gate", e); return pass(action);
+        }
+    }
+    // in a room, the load starts at the room's position and play state
+    function startCommand(action) {
+        const d = startDecision(true);
+        const args = action.commandArgs || {};
+        if (d.controlled) {
+            note("Stremio loads the room's title → starting at " + fmt(d.pos) + (d.paused ? ", paused" : ", playing"));
+            startApplied(d);
+            return Object.assign({}, action, { commandArgs: Object.assign({}, args, { time: Math.round(d.pos * 1000), autoplay: !d.paused }) });
+        }
+        if (typeof args.time === "number") d.intended = args.time / 1000;
+        if (d.holdStart) { return Object.assign({}, action, { commandArgs: Object.assign({}, args, { autoplay: false }) }); }
+        return action;
+    }
+    // another plugin moving the player (e.g. an intro skipper): treated as your seek. false: refused
+    function otherPluginSeek(t) {
+        if (!roomGate() || !isFinite(t)) return true;
+        if (!canControl()) { note("another plugin's seek refused: only the host controls playback"); return false; }
+        const pos = Math.max(0, t);
+        note("another plugin skipped to", fmt(pos), "→ sent to the room");
+        pending.pos = pos; pending.posAt = Date.now();
+        const v = getVideo();
+        if (v) localAction("seek", v, { pos, viaStremio: true });
+        return true;
+    }
+    // when the room lets go of the player, restore the speed Stremio asked for
+    let gateWas = false;
+    function syncHandover() {
+        const now = ctlActive() && roomGate();
+        if (gateWas && !now && ctlActive() && stremioWants.speed !== null) {
+            const v = getVideo();
+            if (v && Math.abs(realRate(v) - stremioWants.speed) > 0.001) { note("the room let go: back to the speed Stremio asked for"); stremioCommand("playbackSpeed", stremioWants.speed); }
+        }
+        gateWas = now;
+    }
+
+    function sendShell(action, payload) {
+        const ipc = window.ipc;
+        if (!ipc || typeof ipc.postMessage !== "function") return;
+        if (mpvShell) mpvShell.noteOut(action, payload);
+        ourShellMessage = true;
+        try { ipc.postMessage(JSON.stringify({ type: 6, args: [action, payload] })); } catch (e) { /* ignore */ } finally { ourShellMessage = false; }
+    }
+    function wrapShellChannel() {
+        [[window.ipc, "postMessage"], [window.qt && window.qt.webChannelTransport, "send"]].forEach(([obj, name]) => {
+            if (!obj || typeof obj[name] !== "function" || obj[name].__stremiosync) return;
+            const orig = obj[name];
+            const wrapped = function (data) {
+                if (!ourShellMessage) noteShellOut(data);
+                const out = ourShellMessage ? data : rewriteShellMessage(data);
+                if (out === null) return undefined;
+                return orig.call(this, out);
+            };
+            wrapped.__stremiosync = true;
+            try { obj[name] = wrapped; } catch (e) { /* read-only */ }
+        });
+    }
+    wrapShellChannel();
+    setInterval(wrapShellChannel, 2000); // the channel can appear late
+

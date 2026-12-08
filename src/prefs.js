@@ -1,0 +1,95 @@
+    // --- preferences (Stremio Enhanced's settings page, or the panel without it)
+    const PREFS = [
+        { key: "server", type: "input", label: "Server", def: "",
+            description: "Where new rooms go. Leave empty to meet through public Nostr relays: end-to-end encrypted, nothing to set up. Or enter your own StremioSync server (e.g. watch.example.org) or your own Nostr relays (e.g. wss://relay.example.com, several separated by commas); the plugin checks which it is. Invites always open their room wherever it is. (Normally this page shows a Servers list here instead, with a password for each server.)" },
+        { key: "autoFollow", type: "toggle", label: "Open what the host plays", def: true,
+            description: "When you join a room, and when the host starts a title or the next episode, open it here too." },
+        { key: "autoSource", type: "toggle", label: "Play the host's file automatically", def: true,
+            description: "On the title you open from the room, play the first of your own sources that has the same file as the host's. Turn off to pick yourself: sources with the host's file are marked." },
+        { key: "leaveOnClose", type: "toggle", label: "Leave the room when Stremio closes", def: true,
+            description: "Turn off to rejoin your last room when Stremio starts again (within 6 hours)." },
+        { key: "pauseWhen", type: "select", label: "Pause when someone drops out", def: "anyone",
+            options: [{ label: "Anyone", value: "anyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
+            description: "For rooms you host: pause everyone when someone who was watching leaves the video, closes Stremio, crashes or loses their connection. People who haven't started watching yet don't count. Applies to your room right away." },
+        { key: "waitAll", type: "toggle", label: "Wait for everyone to load", def: false,
+            description: "For rooms you host: when the room starts a title, jumps, or someone opens the title, it waits paused until everyone's player has loaded that point, then starts for everyone at once. Anyone still loading after 30 s is left to catch up. Even with this off, pressing play after a skip while paused waits for anyone still loading there. Applies to your room right away." },
+        { key: "maxDiff", type: "select", label: "Max time difference", def: "5",
+            options: [{ label: "Off", value: "0" }, { label: "2 seconds", value: "2" }, { label: "5 seconds", value: "5" }, { label: "10 seconds", value: "10" }, { label: "30 seconds", value: "30" }],
+            description: "For rooms you host: when someone falls further behind than this, everyone else pauses where they are while that person catches up (playing a little faster), then all continue together. Small gaps are caught up without pausing. Start now or play goes on without them until they're back within it. Applies to your room right away." },
+        { key: "catchupAt", type: "select", label: "Catch up when behind by more than", def: "1",
+            options: [{ label: "0.5 seconds", value: "0.5" }, { label: "1 second", value: "1" }, { label: "2 seconds", value: "2" }, { label: "3 seconds", value: "3" }, { label: "5 seconds", value: "5" }],
+            description: "Up to this far behind the room, your player plays normally and is never touched; further behind (for more than a moment), it plays a little faster until it's back in step. Ahead of the room there's no tolerance: it plays a little slower until it's back in step." },
+        { key: "jumpBehind", type: "select", label: "Jump ahead when behind by more than", def: "0",
+            options: [{ label: "Off (always catch up)", value: "0" }, { label: "10 seconds", value: "10" }, { label: "15 seconds", value: "15" }, { label: "30 seconds", value: "30" }, { label: "60 seconds", value: "60" }],
+            description: "When your player falls behind the room (a stall, slow loading), it catches up by playing a little faster. With a limit, it jumps to the room's position instead when you're further behind than that: quicker, but it has to load there. The room moving (a skip, a new title, a pause) always moves you with it." },
+        { key: "showGap", type: "select", label: "Show your gap to the room", def: "always",
+            options: [{ label: "Always", value: "always" }, { label: "While catching up", value: "catchup" }, { label: "Never", value: "never" }],
+            description: "In the player, a number left of the Watch together button shows how far your player is from the room, measured (e.g. +0.2s behind, −0.1s ahead), in white; while it catches up (see the next setting), shading from white through yellow and orange to red the further off you are." },
+        { key: "toasts", type: "toggle", label: "Notifications", def: true,
+            description: "Pop-ups when others play, pause or seek. Errors always show." },
+        { key: "hideCode", type: "toggle", label: "Hide the room code", def: false,
+            description: "For streaming or recording: the room code is masked, and room codes and invites typed or pasted into Join show as dots. Copy invite still works." },
+        { key: "inviteLine", type: "toggle", label: "Fun line in invites", def: true,
+            description: "Copy invite adds a random line after the link, like \"Hope you brought popcorn.\" Turn off for just the text and the link." },
+        { key: "dock", type: "select", label: "Watch together button", def: "bars",
+            options: [{ label: "In Stremio's bars", value: "bars" }, { label: "Floating (drag to move)", value: "floating" }] },
+        { key: "idleLook", type: "select", label: "Floating button while Stremio hides its controls", def: "transparent",
+            options: [{ label: "Fade out", value: "transparent" }, { label: "Hide", value: "invisible" }] },
+    ];
+    const seAPI = (typeof StremioEnhancedAPI !== "undefined" && StremioEnhancedAPI && typeof StremioEnhancedAPI.registerSettings === "function") ? StremioEnhancedAPI : null;
+    let prefsInPanel = !seAPI;
+    function prefValue(p, v) {
+        if (v === undefined || v === null) return undefined;
+        if (p.type === "toggle") return v === true || v === "true";
+        if (p.type === "input") return String(v).trim();
+        return p.options.some((o) => o.value === v) ? v : undefined;
+    }
+    function applyPrefs(values) {
+        let changed = false;
+        const ruleBefore = settings.pauseWhen + "/" + settings.waitAll + "/" + settings.maxDiff;
+        for (const p of PREFS) {
+            const v = prefValue(p, values[p.key]);
+            if (v !== undefined && settings[p.key] !== v) { settings[p.key] = v; changed = true; }
+        }
+        if (!changed) return;
+        if (settings.server) addServer(settings.server);
+        save();
+        redrawServers();
+        if (settings.pauseWhen + "/" + settings.waitAll + "/" + settings.maxDiff !== ruleBefore) applyRoomRule();
+        if (uiBuilt) { syncDock(); lastView = ""; render(); }
+    }
+    // room rules for rooms you host; changes apply right away
+    const myMaxDiff = () => { const n = Number(settings.maxDiff); return isFinite(n) && n > 0 ? n : 0; };
+    function applyRoomRule() {
+        if (!isHost() || !inRoom() || !S.room) return;
+        if (S.room.pauseWhen !== undefined && S.room.pauseWhen !== settings.pauseWhen) send({ t: "pauseWhen", pauseWhen: settings.pauseWhen });
+        if (S.room.wait !== undefined && S.room.wait !== !!settings.waitAll) send({ t: "wait", wait: !!settings.waitAll });
+        if (S.room.maxDiff !== undefined && S.room.maxDiff !== myMaxDiff()) send({ t: "maxDiff", maxDiff: myMaxDiff() });
+    }
+
+    async function initPrefs() {
+        if (!seAPI) return;
+        try {
+            await seAPI.registerSettings(PREFS.map((p) => {
+                const o = { key: p.key, type: p.type, label: p.label, defaultValue: p.def };
+                if (p.description) o.description = p.description;
+                if (p.options) o.options = p.options;
+                return o;
+            }));
+        } catch (e) {
+            // already registered after a reload
+            if (!/already/i.test(String((e && e.message) || e))) { log("plugin settings page unavailable:", e); prefsInPanel = true; lastView = ""; render(); return; }
+        }
+        try {
+            const values = {};
+            for (const p of PREFS) {
+                const v = await seAPI.getSetting(p.key);
+                // the settings page only shows stored values, so store the defaults
+                if (v === null || v === undefined) await seAPI.saveSetting(p.key, settings[p.key]);
+                else values[p.key] = v;
+            }
+            applyPrefs(values);
+            if (typeof seAPI.onSettingsSaved === "function") seAPI.onSettingsSaved((all) => applyPrefs(all || {}));
+        } catch (e) { log("couldn't read the plugin settings:", e); }
+    }
+

@@ -1,4 +1,4 @@
-<h1><img src="docs/logo/logo.svg" width="48" align="absmiddle" alt=""> StremioSync</h1>
+<h1><img src="assets/logo/logo.svg" width="48" align="absmiddle" alt=""> StremioSync</h1>
 
 [![CI](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml)
 [![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
@@ -88,7 +88,7 @@ Nostr rooms are encrypted end to end with the room code, so anyone with the code
 
 ## Development
 
-The plugin is a single JavaScript file with no build step and no dependencies: edit `StremioSync.plugin.js`, check it with `node --check StremioSync.plugin.js`, and copy it into Stremio Enhanced's plugins folder to try it.
+The source is in `src/`, one file per part, and `assets/` (logos, invite lines). `node build.mjs` joins them into `dist/StremioSync.plugin.js` (plain Node, no dependencies, the same file on every system); check it with `node --check dist/StremioSync.plugin.js` and copy it into Stremio Enhanced's plugins folder to try it.
 
 ## Contributing
 

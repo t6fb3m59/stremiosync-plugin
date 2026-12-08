@@ -1,0 +1,971 @@
+    // --- Nostr rooms (nostr:begin)
+    // the host's plugin runs the room; events are encrypted and ephemeral
+    const Nostr = (function () {
+        const KIND = 20690;
+        const DEFAULT_RELAYS = ["wss://nostr.mom", "wss://nos.lol", "wss://relay.snort.social", "wss://relay.primal.net"];
+        const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes
+        const CODE_LEN = 16; // ~79 bits
+        const MAX_MEMBERS = 24;
+        const PROTO_V = 1;
+        const T = { // ms
+            tick: 500, hello: 3000, join: 10000, relays: 10000,
+            hostSilent: 6000, // host silence before the next in line takes over
+            electStep: 2000,
+            resume: 4000,
+            memberSilent: 12000,
+            relayPause: 2000, // doubles up to a minute
+            resendFor: 20000,
+            relaySilent: 5000,
+            beat: 2000,
+            maxLead: 300, startMargin: 30, defaultDelay: 60, // same as the server
+            holdMax: 30000,
+            holdPickMax: 300000, // while someone is still picking a source
+            away: 6000,
+        };
+        const enc = new TextEncoder(), dec = new TextDecoder();
+
+        const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+        const unhex = (s) => Uint8Array.from(String(s).match(/../g) || [], (x) => parseInt(x, 16));
+        const concat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+        const b64 = (b) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+        const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+        const sha256 = async (b) => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
+
+        // BIP-340 Schnorr signatures (WebCrypto has no secp256k1)
+        const P = 2n ** 256n - 2n ** 32n - 977n;
+        const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+        const G = [0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n, 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n, 1n];
+        const mod = (a, m = P) => { const r = a % m; return r >= 0n ? r : r + m; };
+        const inv = (a) => { let r = 1n, b = mod(a), e = P - 2n; while (e > 0n) { if (e & 1n) r = r * b % P; b = b * b % P; e >>= 1n; } return r; };
+        function dbl([X, Y, Z]) { // Jacobian coordinates, a = 0
+            if (Y === 0n || Z === 0n) return [0n, 1n, 0n];
+            const YY = Y * Y % P, S = 4n * X * YY % P, M = 3n * X * X % P, X3 = mod(M * M - 2n * S);
+            return [X3, mod(M * (S - X3) - 8n * YY * YY), 2n * Y * Z % P];
+        }
+        function add(p, q) {
+            if (p[2] === 0n) return q;
+            if (q[2] === 0n) return p;
+            const [X1, Y1, Z1] = p, [X2, Y2, Z2] = q, Z1Z1 = Z1 * Z1 % P, Z2Z2 = Z2 * Z2 % P;
+            const U1 = X1 * Z2Z2 % P, U2 = X2 * Z1Z1 % P, S1 = Y1 * Z2 % P * Z2Z2 % P, S2 = Y2 * Z1 % P * Z1Z1 % P;
+            if (U1 === U2) return S1 === S2 ? dbl(p) : [0n, 1n, 0n];
+            const H = mod(U2 - U1), R = mod(S2 - S1), HH = H * H % P, HHH = H * HH % P, V = U1 * HH % P, X3 = mod(R * R - HHH - 2n * V);
+            return [X3, mod(R * (V - X3) - S1 * HHH), H * Z1 % P * Z2 % P];
+        }
+        function mulG(k) {
+            let r = [0n, 1n, 0n], q = G;
+            while (k > 0n) { if (k & 1n) r = add(r, q); q = dbl(q); k >>= 1n; }
+            const zi = inv(r[2]), zi2 = zi * zi % P;
+            return [r[0] * zi2 % P, r[1] * zi2 % P * zi % P];
+        }
+        const num = (b) => BigInt("0x" + (hex(b) || "0"));
+        const be32 = (n) => unhex(n.toString(16).padStart(64, "0"));
+        const tags = {};
+        async function tagged(tag, ...parts) { const t = tags[tag] || (tags[tag] = await sha256(enc.encode(tag))); return sha256(concat(t, t, ...parts)); }
+        function keyPair(sk) {
+            let d0 = num(sk);
+            if (d0 <= 0n || d0 >= N) d0 = mod(d0, N - 1n) + 1n;
+            const [x, y] = mulG(d0);
+            return { d: (y & 1n) ? N - d0 : d0, px: be32(x), pub: hex(be32(x)) };
+        }
+        async function sign(kp, msg, aux) {
+            const t = be32(kp.d ^ num(await tagged("BIP0340/aux", aux || crypto.getRandomValues(new Uint8Array(32)))));
+            const k0 = mod(num(await tagged("BIP0340/nonce", t, kp.px, msg)), N);
+            if (k0 === 0n) throw new Error("bad nonce");
+            const [rx, ry] = mulG(k0), k = (ry & 1n) ? N - k0 : k0;
+            const e = mod(num(await tagged("BIP0340/challenge", be32(rx), kp.px, msg)), N);
+            return hex(concat(be32(rx), be32(mod(k + e * kp.d, N))));
+        }
+        async function makeEvent(kp, topic, content) {
+            const ev = { pubkey: kp.pub, created_at: Math.floor(Date.now() / 1000), kind: KIND, tags: [["t", topic]], content };
+            ev.id = hex(await sha256(enc.encode(JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]))));
+            ev.sig = await sign(kp, unhex(ev.id));
+            return ev;
+        }
+
+        // the code gives the key and topic; seed + topic give our per-room key
+        async function roomKeys(code, seedHex) {
+            const hk = (info) => ({ name: "HKDF", hash: "SHA-256", salt: enc.encode("stremiosync/nostr/v1"), info: enc.encode(info) });
+            const base = await crypto.subtle.importKey("raw", enc.encode(code), "HKDF", false, ["deriveKey", "deriveBits"]);
+            const key = await crypto.subtle.deriveKey(hk("encryption"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+            const topic = hex(new Uint8Array(await crypto.subtle.deriveBits(hk("topic"), base, 128)));
+            const seed = await crypto.subtle.importKey("raw", unhex(seedHex), "HKDF", false, ["deriveBits"]);
+            const kp = keyPair(new Uint8Array(await crypto.subtle.deriveBits(hk("member:" + topic), seed, 256)));
+            return { code, key, topic, kp };
+        }
+        async function seal(key, obj) {
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            return b64(iv) + "." + b64(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(obj)))));
+        }
+        async function unseal(key, s) {
+            const [iv, ct] = String(s).split(".").map(unb64);
+            return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct)));
+        }
+
+        function newCode() {
+            const out = [];
+            while (out.length < CODE_LEN) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 248 && out.length < CODE_LEN) out.push(ALPHABET[b % 31]);
+            return out.join("");
+        }
+        const normCode = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const validCode = (c) => c.length === CODE_LEN && [...c].every((ch) => ALPHABET.includes(ch));
+        const showCode = (c) => String(c).replace(/(.{4})(?=.)/g, "$1-");
+        const validRelay = (u) => typeof u === "string" && /^wss:\/\/[^\s/?#]+(\/[^\s?#]*)?$/i.test(u) && u.length < 200;
+
+        // --- relay pool
+        function pool(urls, topic, onEvent, onCount) {
+            // rate-limited relays are skipped with backoff; repeated hard refusals drop them
+            const relays = urls.map((url) => ({ url, ws: null, up: false, wait: 1000, rejects: 0, dead: false, timer: null, pauseUntil: 0, pauseMs: T.relayPause, log: [] }));
+            const count = (r, what) => { const now = Date.now(); r.log.push([now, what]); while (r.log.length && now - r.log[0][0] > 60000) r.log.shift(); };
+            let closed = false, turn = 0;
+            const upCount = () => relays.filter((r) => r.up).length;
+            // room changes are resent until some relay accepts them; a newer one replaces an older one
+            const pending = new Map();
+            let resent = 0, lost = 0, unconfirmed = 0, limitedAt = 0;
+            const sendTo = (p, rs) => { for (const r of rs) { try { r.ws.send(p.s); count(r, "sent"); p.out.set(r.url, Date.now()); } catch (e) { /* closing */ } } };
+            const retry = setInterval(() => {
+                if (closed || !pending.size) return;
+                const now = Date.now();
+                for (const [id, p] of pending) {
+                    // stop waiting on a relay that never answers
+                    for (const [u, t] of p.out) if (now - t > T.relaySilent) { p.out.delete(u); p.no.add(u); p.silent = true; }
+                    if (now - p.at > T.resendFor) {
+                        pending.delete(id);
+                        if (p.silent) unconfirmed++;
+                        else { lost++; log("a room message couldn't be delivered: the relays kept refusing it for " + T.resendFor / 1000 + " s"); }
+                        continue;
+                    }
+                    if (p.out.size) continue; // out, no answer yet
+                    const to = relays.filter((r) => r.up && now >= r.pauseUntil && !p.no.has(r.url));
+                    if (to.length) { resent++; sendTo(p, to); }
+                }
+            }, 250);
+            function connect(r) {
+                if (closed || r.dead) return;
+                let ws;
+                try { ws = new WebSocket(r.url); } catch (e) { r.dead = true; return; }
+                r.ws = ws;
+                ws.onopen = () => {
+                    r.up = true; r.wait = 1000;
+                    ws.send(JSON.stringify(["REQ", "ss", { kinds: [KIND], "#t": [topic], since: Math.floor(Date.now() / 1000) - 10 }]));
+                    onCount(upCount());
+                };
+                ws.onmessage = (m) => {
+                    let a;
+                    try { a = JSON.parse(m.data); } catch (e) { return; }
+                    if (a[0] === "EVENT" && a[2]) onEvent(a[2], r.url);
+                    else if (a[0] === "OK") {
+                        const why = String(a[3] || "");
+                        count(r, a[2] ? "accepted" : "refused");
+                        const p = pending.get(a[1]);
+                        if (p) {
+                            if (a[2] || /^duplicate:/i.test(why)) pending.delete(a[1]);
+                            else { p.out.delete(r.url); if (!/^rate-limited:/i.test(why)) p.no.add(r.url); }
+                        }
+                        if (a[2]) { r.rejects = 0; if (Date.now() >= r.pauseUntil) r.pauseMs = T.relayPause; }
+                        else if (/^rate-limited:/i.test(why)) {
+                            limitedAt = Date.now();
+                            if (Date.now() >= r.pauseUntil) {
+                                r.pauseUntil = Date.now() + r.pauseMs;
+                                log("relay " + r.url + " asks us to send less often: skipping it for " + r.pauseMs / 1000 + " s (" + why + ")");
+                                r.pauseMs = Math.min(r.pauseMs * 2, 60000);
+                            }
+                        } else if (/^duplicate:/i.test(why)) { /* already has it */ }
+                        else if (++r.rejects >= 5) { r.dead = true; log("relay " + r.url + " keeps refusing our events: " + why); ws.close(); }
+                    } else if (a[0] === "CLOSED") { r.dead = true; log("relay " + r.url + " closed our subscription: " + a[2]); ws.close(); }
+                };
+                ws.onerror = () => { /* onclose follows */ };
+                ws.onclose = () => {
+                    const was = r.up;
+                    r.up = false; r.ws = null;
+                    for (const p of pending.values()) p.out.delete(r.url);
+                    if (was) onCount(upCount());
+                    if (!closed && !r.dead) { r.timer = setTimeout(() => connect(r), r.wait); r.wait = Math.min(Math.max(r.wait * 2, 1000), 30000); }
+                };
+            }
+            relays.forEach(connect);
+            return {
+                upCount,
+                up: () => relays.filter((r) => r.up).map((r) => r.url),
+                // routine traffic goes to two relays in turn, room changes to all
+                publish(ev, wide, key) {
+                    const s = JSON.stringify(["EVENT", ev]), now = Date.now();
+                    const ready = relays.filter((r) => r.up && now >= r.pauseUntil);
+                    if (wide) {
+                        if (key) for (const [id, p] of pending) if (p.key === key) pending.delete(id);
+                        const p = { s, key, at: now, out: new Map(), no: new Set(), silent: false };
+                        pending.set(ev.id, p);
+                        while (pending.size > 200) pending.delete(pending.keys().next().value);
+                        sendTo(p, ready);
+                        return;
+                    }
+                    let to = ready;
+                    if (ready.length > 2) { turn = (turn + 1) % ready.length; to = [ready[turn], ready[(turn + 1) % ready.length]]; }
+                    for (const r of to) try { r.ws.send(s); count(r, "sent"); } catch (e) { /* closing */ }
+                },
+                resends: () => ({ waiting: pending.size, resent, lost, unconfirmed }),
+                limited: (ms) => Date.now() - limitedAt < ms,
+                traffic: () => relays.map((r) => {
+                    const c = { sent: 0, accepted: 0, refused: 0 };
+                    for (const [at, what] of r.log) if (Date.now() - at <= 60000) c[what]++;
+                    return Object.assign({ relay: r.url, up: r.up, dead: r.dead, benchedFor: Math.max(0, Math.round((r.pauseUntil - Date.now()) / 1000)) }, c);
+                }),
+                // network changed: reconnect everything
+                kick() {
+                    for (const r of relays) {
+                        if (closed || r.dead) continue;
+                        r.wait = 0;
+                        if (r.ws) { try { r.ws.close(); } catch (e) { /* ignore */ } } else { clearTimeout(r.timer); connect(r); }
+                    }
+                },
+                close() { closed = true; clearInterval(retry); pending.clear(); for (const r of relays) { clearTimeout(r.timer); if (r.ws) try { r.ws.close(); } catch (e) { /* ignore */ } } },
+            };
+        }
+
+        // --- the room, when this plugin hosts it (same rules as the server's src/hub/)
+        function makeHub(code, self, snap, out) {
+            const finite = (x) => typeof x === "number" && isFinite(x);
+            const clampStr = (s, n) => String(s == null ? "" : s).slice(0, n);
+            const clampPos = (p) => finite(p) ? Math.min(Math.max(p, 0), 1e6) : 0;
+            const validRate = (r) => finite(r) && r >= 0.25 && r <= 4;
+            const cleanDiff = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 0;
+            const cleanSrc = (a) => Array.isArray(a) ? a.filter((f) => typeof f === "string" && /^[0-9a-f]{16}$/.test(f)).slice(0, 4) : [];
+            const cleanName = (s) => { s = String(s || "").replace(/[\u0000-\u001f\u007f]/g, "").trim(); return s ? [...s].slice(0, 24).join("").trim() : "Guest"; };
+            const rs = snap.rs || {};
+            const R = {
+                host: self, mode: snap.mode === "host" ? "host" : "shared", members: new Map(),
+                pauseWhen: /^(off|host|anyone)$/.test(snap.pauseWhen) ? snap.pauseWhen : "anyone",
+                wait: snap.wait === true, hold: null,
+                maxDiff: cleanDiff(snap.maxDiff), excused: [],
+                media: { key: snap.media && typeof snap.media.key === "string" ? snap.media.key : "", title: snap.media && typeof snap.media.title === "string" ? snap.media.title : "", src: cleanSrc(snap.media && snap.media.src) },
+                state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0 },
+            };
+            R.movedSeq = R.state.seq; // the last skip or new title: statuses from before it are stale for "loaded here"
+            let order = 0, dirty = false, lastRoom = 0, lastBeat = 0, rv = 0, lastView = null;
+            // a scheduled start stays put until its time
+            const expected = (s, now) => s.paused || now <= s.at ? s.pos : s.pos + (now - s.at) / 1000 * (s.rate > 0 ? s.rate : 1);
+            // 0 under 0.15 s, else tenths
+            const shownDrift = (d) => Math.abs(d) < 0.15 ? 0 : Math.round(d * 10) / 10;
+            const build = () => ({
+                code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
+                members: [...R.members.values()].sort((a, b) => a.order - b.order).map((m) => {
+                    const e = { id: m.id, name: m.name, host: m.id === R.host, inPlayer: m.inPlayer, pick: !!m.picking, cant: !!m.cant, paused: m.paused, buf: m.buf, same: !!m.key && m.key === R.media.key };
+                    if (finite(m.drift)) e.drift = shownDrift(m.drift);
+                    if (m.avatar !== undefined) e.avatar = m.avatar;
+                    return e;
+                }),
+            });
+            // room view deltas, numbered; a gap makes the receiver resync
+            function takeDelta() {
+                dirty = false;
+                const v = build();
+                if (!lastView) { lastView = v; return Object.assign({ t: "room", rv: ++rv }, v); }
+                const d = {};
+                for (const k of Object.keys(v)) if (k !== "members" && JSON.stringify(v[k]) !== JSON.stringify(lastView[k])) d[k] = v[k];
+                const before = new Map(lastView.members.map((m) => [m.id, JSON.stringify(m)]));
+                const changed = v.members.filter((m) => before.get(m.id) !== JSON.stringify(m));
+                const gone = lastView.members.filter((m) => !v.members.some((x) => x.id === m.id)).map((m) => m.id);
+                const ids = v.members.map((m) => m.id);
+                if (changed.length) d.members = changed;
+                if (gone.length) d.gone = gone;
+                if (ids.join() !== lastView.members.map((m) => m.id).join()) d.order = ids;
+                if (!Object.keys(d).length) return null;
+                lastView = v;
+                return Object.assign({ t: "room", rv: ++rv, delta: 1 }, d);
+            }
+            const fullView = () => { if (dirty || !lastView) { const d = takeDelta(); if (d) out(null, d); } return Object.assign({ t: "room", rv }, lastView); };
+            const stateMsg = (action, by, now, byId) => {
+                const m = Object.assign({ t: "state", state: { ...R.state }, action, by, byId: byId || undefined, srv: now }, R.hold ? { waiting: R.hold.waiting.slice() } : {});
+                const d = takeDelta();
+                if (d) { m.room = d; lastRoom = now; }
+                return m;
+            };
+            const emit = (to, m) => out(to, m);
+            const sendRoom = (now) => { const d = takeDelta(); if (d) { lastRoom = now || 0; emit(null, d); } };
+            // schedule plays far enough ahead to reach the slowest member
+            function startLead() {
+                const w = [...R.members.values()].filter((m) => m.watching || m.inPlayer);
+                if (w.length < 2) return 0;
+                const worst = Math.max(...w.map((m) => m.id === self ? 0 : finite(m.delay) ? m.delay : T.defaultDelay));
+                return Math.min(T.maxLead, Math.ceil(worst + T.startMargin));
+            }
+            // clock checks are answered in the next beat
+            const clk = new Map();
+            function clockCheck(pub, c, now) {
+                if (pub === self || !finite(c)) return;
+                const a = clk.get(pub) || [];
+                a.push([c, now]);
+                if (a.length > 8) a.shift();
+                clk.set(pub, a);
+            }
+            // pause when a covered member drops out (leaving near the end counts as finishing)
+            function dropout(pub, name, heard, now, dur) {
+                const covered = R.pauseWhen === "anyone" || (R.pauseWhen === "host" && pub === R.host);
+                if (!covered || R.state.paused || !R.media.key) return;
+                const at = R.state.at <= heard ? Math.min(heard, now) : now;
+                if (dur > 0 && expected(R.state, at) >= dur - 10) return;
+                R.state = { ...R.state, pos: clampPos(expected(R.state, at)), paused: true, at: now, seq: R.state.seq + 1 };
+                emit(null, stateMsg("away", name, now, pub));
+            }
+            const watchingNow = (m) => !!(m.inPlayer && m.key && m.key === R.media.key);
+            function track(pub, m, now, readyNow) {
+                const w = watchingNow(m), dropped = m.watching && !w, arrived = !m.watching && w;
+                m.watching = w;
+                if (dropped) dropout(pub, m.name, now, now, m.dur);
+                // just opened the title mid-play: not loaded here, whatever the player says yet
+                if (arrived && !readyNow && !R.state.paused) m.driftSeq = -1;
+                if (arrived && !readyNow) holdForNewcomer(pub, m.name, now);
+                // latecomers to a hold are waited for too
+                if (R.hold && !R.hold.catchup && (m.picking || w) && !m.cant && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
+                checkHold(now);
+            }
+            // "wait for everyone": hold until all players have loaded (alone: always, for your own player)
+            // a play from a pause always waits for whoever is still loading the spot
+            function beginHold(old, fresh, now) {
+                if (R.state.paused || !(R.wait || R.members.size <= 1 || (old.paused && !fresh))) return false;
+                const pos = clampPos(expected(R.state, now));
+                const sameSpot = !fresh && Math.abs(pos - expected(old, now)) < 1;
+                // members already loaded at this spot (by a status since the last jump) aren't waited for
+                const loadedHere = (m) => m.readySeq === old.seq || (m.driftSeq >= R.movedSeq && finite(m.drift) && Math.abs(m.drift) < 1 && !m.buf);
+                // a new title also waits for whoever is following the room there
+                const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer || m.follow : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)))
+                    .sort((a, b) => a.order - b.order).map((m) => m.id);
+                if (!waiting.length) return false;
+                R.state = { ...R.state, pos, at: now, paused: true, hold: true };
+                R.hold = { waiting, since: now, catchup: false };
+                dirty = true;
+                return true;
+            }
+            function release(now) {
+                if (!R.hold) return;
+                R.hold = null;
+                const { hold, catchup, ...st } = R.state;
+                R.state = { ...st, paused: false, at: now + startLead(), seq: st.seq + 1 };
+                dirty = true;
+                emit(null, stateMsg("resume", "", now));
+            }
+            function checkHold(now) {
+                if (!R.hold) return;
+                const before = R.hold.waiting.length;
+                R.hold.waiting = R.hold.waiting.filter((id) => { const m = R.members.get(id); return !!(m && (m.inPlayer || m.picking || m.follow) && !m.cant && m.readySeq !== R.state.seq); });
+                if (R.hold.waiting.length !== before) dirty = true;
+                const picking = R.hold.waiting.some((id) => { const m = R.members.get(id); return !!(m && m.picking); });
+                const limit = R.hold.catchup ? Infinity : picking ? T.holdPickMax : T.holdMax;
+                if (!R.hold.waiting.length || now - R.hold.since > limit) release(now);
+            }
+            // "max time difference": wait for anyone too far behind
+            function checkDiff(pub, name, at, now) {
+                const mem = R.members.get(pub);
+                if (!R.maxDiff || !mem || !mem.watching || !finite(mem.drift) || R.members.size <= 1) return;
+                const i = R.excused.indexOf(pub);
+                if (i >= 0) { if (mem.drift >= -R.maxDiff) R.excused.splice(i, 1); return; }
+                if (mem.drift >= -R.maxDiff || R.hold || R.state.paused || at - R.state.at < 1500) return;
+                const waiting = [...R.members.values()].filter((m) => m.watching && finite(m.drift) && m.drift < -R.maxDiff && !R.excused.includes(m.id))
+                    .sort((a, b) => a.order - b.order).map((m) => m.id);
+                R.state = { ...R.state, pos: clampPos(expected(R.state, now)), at: now, paused: true, hold: true, catchup: true, seq: R.state.seq + 1 };
+                R.hold = { waiting, since: now, catchup: true };
+                dirty = true;
+                emit(null, stateMsg("catchup", name, now, pub));
+            }
+            function holdForNewcomer(pub, name, now) {
+                if (!R.wait || R.state.paused || R.hold) return;
+                const old = R.state;
+                R.state = { ...old, seq: old.seq + 1 };
+                if (beginHold(old, false, now)) emit(null, stateMsg("wait", name, now, pub));
+                else R.state = old;
+            }
+
+            function handle(pub, m, now) {
+                if (!m || typeof m.t !== "string") return;
+                let mem = R.members.get(pub);
+                if (m.t === "hello") {
+                    if (m.v !== PROTO_V) { emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
+                    if (!mem && R.members.size >= MAX_MEMBERS) { emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
+                    mem = { id: pub, name: cleanName(m.name), order: mem ? mem.order : ++order, lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
+                        avatar: (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined };
+                    R.members.set(pub, mem);
+                    emit(pub, { t: "welcome", you: pub, room: code, v: PROTO_V, srv: now });
+                    dirty = true;
+                    sendRoom(now);
+                    emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }));
+                    return;
+                }
+                if (!mem) { if (m.t !== "bye") emit(pub, { t: "rejoin" }); return; }
+                mem.lastSeen = now;
+                let at = finite(m.at) ? Math.floor(m.at) : 0;
+                if (at <= 0 || at > now || now - at > 10000) at = now;
+                const isHost = pub === R.host;
+                switch (m.t) {
+                    case "ping": clockCheck(pub, m.c, now); break;
+                    case "play": case "pause": case "seek":
+                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host controls playback" }); emit(pub, stateMsg("revert", "", now)); return; }
+                    { // a hold: a skip moves it, a play starts now, a pause ends it
+                        const old = R.state, prev = R.hold, held = !!prev;
+                        R.hold = null;
+                        R.excused = prev && prev.catchup && m.t === "play" ? prev.waiting.slice() : [];
+                        const { hold, catchup, ...st } = old;
+                        R.state = { ...st, paused: m.t === "play" ? false : m.t === "pause" ? true : old.paused && !held };
+                        if (validRate(m.rate)) R.state.rate = m.rate;
+                        R.state.pos = clampPos(m.pos); R.state.at = m.t === "play" ? now + startLead() : at; R.state.seq++;
+                        if (held || prev) dirty = true;
+                        if (Math.abs(R.state.pos - expected(old, now)) >= 1) R.movedSeq = R.state.seq;
+                        if (m.t === "play") { mem.drift = 0; mem.driftSeq = R.state.seq; } // their last status may predate the skip
+                        if (!(m.t === "play" && held)) beginHold(old, false, now);
+                        emit(null, stateMsg(m.t, mem.name, now, pub));
+                        break;
+                    }
+                    case "rate":
+                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host sets the speed" }); emit(pub, stateMsg("revert", "", now)); return; }
+                        if (!validRate(m.rate)) break;
+                        if (!R.state.paused) R.state = { ...R.state, pos: clampPos(expected(R.state, at)), at };
+                        R.state = { ...R.state, rate: m.rate, seq: R.state.seq + 1 };
+                        emit(null, stateMsg("rate", mem.name, now, pub));
+                        break;
+                    case "go": if ((isHost || R.mode === "shared") && R.hold) { if (R.hold.catchup) R.excused = R.hold.waiting.slice(); release(now); } break;
+                    case "maxDiff": if (isHost) { R.maxDiff = cleanDiff(m.maxDiff); if (!R.maxDiff) { R.excused = []; if (R.hold && R.hold.catchup) release(now); } sendRoom(now); } break;
+                    case "wait": if (isHost && typeof m.wait === "boolean") { R.wait = m.wait; if (!m.wait) release(now); sendRoom(now); } break;
+                    case "media":
+                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.key;
+                        if (isHost && mem.key && mem.key !== R.media.key) {
+                            const old = R.state;
+                            R.hold = null; R.excused = [];
+                            R.media = { key: mem.key, title: clampStr(m.title, 200), src: cleanSrc(m.src) };
+                            R.state = { paused: !!m.paused, pos: clampPos(m.pos), at, rate: 1, seq: R.state.seq + 1 };
+                            R.movedSeq = R.state.seq;
+                            for (const x of R.members.values()) { x.watching = watchingNow(x); x.dur = 0; }
+                            beginHold(old, true, now);
+                            dirty = true;
+                            emit(null, stateMsg("media", mem.name, now, pub));
+                            return;
+                        }
+                        if (isHost && mem.key === R.media.key) {
+                            if (m.title) R.media.title = clampStr(m.title, 200);
+                            const src = cleanSrc(m.src);
+                            if (src.length && src.join() !== R.media.src.join()) R.media.src = src;
+                        }
+                        track(pub, mem, now);
+                        dirty = true;
+                        break;
+                    case "status":
+                        clockCheck(pub, m.c, now);
+                        if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
+                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.follow = !!m.follow; mem.paused = !!m.paused; mem.buf = !!m.buf;
+                        // at the end of their title a player may report 0: finished isn't behind
+                        const finished = mem.dur > 0 && expected(R.state, at) >= mem.dur - 10;
+                        mem.drift = m.inPlayer && mem.key && mem.key === R.media.key && finite(m.pos) && !finished ? clampPos(m.pos) - expected(R.state, at) : undefined;
+                        mem.driftSeq = R.state.seq;
+                        if (watchingNow(mem) && finite(m.dur) && m.dur > 0) mem.dur = clampPos(m.dur);
+                        mem.readySeq = watchingNow(mem) && Number.isInteger(m.rdy) ? m.rdy : -1;
+                        track(pub, mem, now, mem.readySeq === R.state.seq);
+                        checkDiff(pub, mem.name, at, now);
+                        dirty = true;
+                        break;
+                    case "mode": if (isHost && (m.mode === "shared" || m.mode === "host")) { R.mode = m.mode; sendRoom(now); } break;
+                    case "pauseWhen": if (isHost && /^(off|host|anyone)$/.test(m.pauseWhen)) { R.pauseWhen = m.pauseWhen; sendRoom(now); } break;
+                    case "promote":
+                        if (isHost && m.id !== R.host && R.members.has(m.id)) { R.host = m.id; sendRoom(now); emit(m.id, { t: "handoff" }); return "handoff"; }
+                        break;
+                    case "resync": emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() })); break;
+                    case "profile":
+                        mem.avatar = (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined;
+                        if (typeof m.name === "string" && m.name.trim()) mem.name = cleanName(m.name);
+                        dirty = true;
+                        break;
+                    case "bye": if (pub !== self) { R.members.delete(pub); clk.delete(pub); R.excused = R.excused.filter((e) => e !== pub); dirty = true; if (mem.watching) dropout(pub, mem.name, now, now, mem.dur); checkHold(now); sendRoom(now); } break;
+                }
+            }
+            function tick(now) {
+                for (const [pub, m] of R.members) {
+                    if (pub === self) continue;
+                    if (m.watching && now - m.lastSeen > T.away) { m.watching = false; dropout(pub, m.name, m.lastSeen, now, m.dur); } // crashed, frozen or offline
+                    if (now - m.lastSeen > T.memberSilent) { R.members.delete(pub); clk.delete(pub); dirty = true; }
+                }
+                checkHold(now);
+                // heartbeat: state and view versions, view changes, clock answers
+                if (now - lastBeat >= T.beat) {
+                    lastBeat = now;
+                    const d = dirty ? takeDelta() : null;
+                    if (d) lastRoom = now;
+                    const b = Object.assign({ t: "beat", seq: R.state.seq, rv }, d ? { room: d } : {});
+                    if (clk.size) { b.clk = Object.fromEntries(clk); clk.clear(); }
+                    b.s = now;
+                    emit(null, b);
+                }
+            }
+            const successor = () => [...R.members.values()].filter((m) => m.id !== self).sort((a, b) => a.order - b.order)[0];
+            return { handle, tick, successor, snapshot: () => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, media: { ...R.media }, rs: { ...R.state } }) };
+        }
+
+        // --- a client's link to a Nostr room
+        function open(sess, h, opts) {
+            let closed = false, pl = null, keys = null, hub = null, hubPub = null, epoch = 0, lastHubAt = 0;
+            let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0;
+            const started = Clock.mono(), seen = new Set(), seenOrder = [], firstBy = {};
+            let named = null;
+            const relays = (sess.relays && sess.relays.filter(validRelay).length ? sess.relays.filter(validRelay) : DEFAULT_RELAYS).slice(0, 6);
+            const later = (fn) => Promise.resolve().then(fn); // loopback without re-entrancy
+
+            const ROUTINE = /^(beat|status|ping)$/;
+            // which pending message a newer one replaces
+            const replaces = (payload) => {
+                const t = payload.m.t;
+                if (payload.k === "c") return "c:" + (/^(play|pause|seek|rate|go)$/.test(t) ? "control" : t);
+                if (t === "room" && payload.m.delta) return null;
+                return "h:" + (payload.to || "") + ":" + t;
+            };
+            const kinds = [];
+            async function publish(payload) {
+                if (!pl) return;
+                const now = Date.now();
+                kinds.push([now, (payload.m && payload.m.t) || "?"]);
+                while (kinds.length && now - kinds[0][0] > 60000) kinds.shift();
+                const wide = !(payload.m && ROUTINE.test(payload.m.t));
+                try { pl.publish(await makeEvent(keys.kp, keys.topic, await seal(keys.key, payload)), wide, wide ? replaces(payload) : null); } catch (e) { log("publish failed", e); }
+            }
+            function hubOut(to, m) {
+                if (to === null || to === keys.kp.pub) later(() => deliver(m));
+                if (to !== keys.kp.pub) publish({ k: "h", e: epoch, to: to || undefined, m });
+            }
+            function toHub(m) {
+                if (!hub) { publish({ k: "c", m }); return; }
+                later(() => { if (hub && hub.handle(keys.kp.pub, m, Clock.mono()) === "handoff") stepDown(); });
+            }
+            function sayHello() { if (hello) { lastHello = Clock.mono(); toHub(hello); } }
+            function deliver(m) {
+                if (closed || !m) return;
+                if (m.t === "beat") { if (welcomed && m.seq > lastSeq) toHub({ t: "resync" }); h.message(m); return; }
+                if (m.t === "rejoin") { sayHello(); return; }
+                if (m.t === "handoff") { becomeHost(epoch + 1, null, true); return; }
+                if (m.t === "welcome") welcomed = true;
+                else if (!welcomed && m.t !== "error") return;
+                if (m.t === "state" && m.state) {
+                    if (m.state.seq < lastSeq && !/^(sync|revert|media)$/.test(m.action)) return; // late copy from a slower relay
+                    lastSeq = Math.max(lastSeq, m.state.seq);
+                }
+                h.message(m);
+            }
+            function becomeHost(e, snap, greet) {
+                hub = makeHub(keys.code, keys.kp.pub, snap || h.snapshot() || {}, hubOut);
+                hubPub = keys.kp.pub; epoch = e; lastHubAt = Clock.mono(); welcomed = false;
+                h.resetClock(true);
+                log("hosting room " + showCode(keys.code) + " on Nostr (epoch " + e + ")");
+                if (greet) sayHello();
+            }
+            function stepDown() { hub = null; hubPub = null; lastHubAt = Clock.mono(); }
+            function follow(pub, e) {
+                if (hub) log("another member is hosting now");
+                hub = null; hubPub = pub; epoch = e; welcomed = false;
+                h.resetClock();
+                sayHello();
+            }
+            async function onEvent(ev, via) {
+                if (closed || !keys || !ev || ev.pubkey === keys.kp.pub || seen.has(ev.id)) return;
+                seen.add(ev.id); seenOrder.push(ev.id);
+                firstBy[via] = (firstBy[via] || 0) + 1;
+                if (seenOrder.length > 3000) seen.delete(seenOrder.shift());
+                let p;
+                try { p = await unseal(keys.key, ev.content); } catch (e) { return; }
+                if (closed || !p || typeof p !== "object" || !p.m) return;
+                if (p.k === "c") {
+                    if (hub && hub.handle(ev.pubkey, p.m, Clock.mono()) === "handoff") stepDown();
+                    return;
+                }
+                if (p.k !== "h" || (p.to && p.to !== keys.kp.pub)) return;
+                const e = Number(p.e) || 0;
+                // newest epoch wins; ties go to the lower key
+                if (!(ev.pubkey === hubPub && e === epoch)) {
+                    if (e > epoch || (e === epoch && (hubPub === null || ev.pubkey < hubPub))) follow(ev.pubkey, e);
+                    else return;
+                }
+                lastHubAt = Clock.mono();
+                deliver(p.m);
+            }
+            function tick() {
+                if (closed || !keys) return;
+                const now = Clock.mono();
+                if (hub) { hub.tick(now); return; }
+                if (!up) { if (now - started > T.relays && !pl.upCount()) fatal("Couldn't reach any public Nostr relay. Check your internet connection, or use your own server."); return; }
+                if (!welcomed && hello && now - lastHello >= T.hello) sayHello();
+                if (hubPub === null) {
+                    if (sess.snap && now - joinStart > T.resume) { becomeHost((Number(sess.snap.epoch) || 0) + 1, sess.snap, true); return; }
+                    if (!welcomed && now - joinStart > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
+                    return;
+                }
+                // host went quiet: next in line takes over (not while we're rate-limited ourselves)
+                if (now - lastHubAt > T.hostSilent && !pl.limited(T.hostSilent)) {
+                    const order = h.members().filter((id) => id !== hubPub), i = order.indexOf(keys.kp.pub);
+                    if (i >= 0 && now - lastHubAt > T.hostSilent + i * T.electStep) becomeHost(epoch + 1, null, true);
+                }
+            }
+            function fatal(msg) { close(); h.fatal(msg); }
+            function close() {
+                if (closed) return;
+                closed = true;
+                clearInterval(timer);
+                if (keys) {
+                    if (hub) { const s = hub.successor(); if (s) hub.handle(keys.kp.pub, { t: "promote", id: s.id }, Clock.mono()); }
+                    else publish({ k: "c", m: { t: "bye" } });
+                }
+                const p = pl;
+                setTimeout(() => p && p.close(), 1500); // let the goodbye go out
+            }
+            const timer = setInterval(tick, T.tick);
+
+            (async () => {
+                keys = await roomKeys(sess.code || newCode(), opts.seed);
+                if (closed) return;
+                pl = pool(relays, keys.topic, onEvent, (n) => {
+                    if (n > 0 && !up) {
+                        up = true;
+                        if (!joinStart) joinStart = Clock.mono();
+                        if (!sess.code && !hub && !hubPub) becomeHost(1, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff }, false);
+                        h.open();
+                    } else if (n === 0 && up) { up = false; h.status("reconnecting"); }
+                });
+            })().catch((e) => fatal("Couldn't start a Nostr room: " + (e && e.message || e)));
+
+            return {
+                send(m) {
+                    if (closed || !keys) return;
+                    if (m.t === "hello") hello = m;
+                    if (m.t === "hello") sayHello(); else toHub(m);
+                },
+                close,
+                kick: () => { if (pl) pl.kick(); },
+                traffic: () => {
+                    const byKind = {};
+                    for (const [at, k] of kinds) if (Date.now() - at <= 60000) byKind[k] = (byKind[k] || 0) + 1;
+                    return { sentLastMinute: byKind, relays: pl ? pl.traffic() : [], resends: pl ? pl.resends() : null };
+                },
+                hosting: () => !!hub,
+                snapshot: () => hub ? Object.assign({ epoch }, hub.snapshot()) : null,
+                relays: () => relays.slice(),
+                relayStatus: () => {
+                    const up = pl ? pl.up() : [];
+                    if (!named || !up.includes(named)) named = up.slice().sort((a, b) => (firstBy[b] || 0) - (firstBy[a] || 0))[0] || null;
+                    return { up, primary: named, all: relays.slice() };
+                },
+            };
+        }
+
+        function applyRoomDelta(prev, d) {
+            const r = Object.assign({}, prev);
+            for (const k of Object.keys(d)) if (!/^(t|rv|delta|members|gone|order)$/.test(k)) r[k] = d[k];
+            const byId = new Map((prev.members || []).map((m) => [m.id, m]));
+            for (const m of d.members || []) byId.set(m.id, m);
+            for (const id of d.gone || []) byId.delete(id);
+            const ids = d.order || (prev.members || []).map((m) => m.id);
+            r.members = ids.filter((id) => byId.has(id)).map((id) => byId.get(id));
+            r.t = "room"; r.rv = d.rv;
+            return r;
+        }
+
+        return { DEFAULT_RELAYS, T, newCode, normCode, validCode, showCode, validRelay, open, applyRoomDelta, _test: { keyPair, sign, hex, unhex, roomKeys, makeHub } };
+    })();
+    // (nostr:end)
+
+    // room clock; checks ride on statuses
+    const clock = Clock.create();
+    // clock checks carry a random per-connection offset, so the system clock can't be fingerprinted
+    let clockSalt = 0;
+    const newClockSalt = () => { clockSalt = 1e11 + Math.floor(Math.random() * 9e11); };
+    newClockSalt();
+    const clockCheck = () => Clock.mono() + clockSalt;
+    const resetClock = () => { clock.reset(); newClockSalt(); };
+    function onPong(m) {
+        const t3 = Clock.mono(), r = typeof m.r === "number" ? m.r : m.s, t0 = m.c - clockSalt;
+        if (clock.add(t0, r, m.s, t3)) S.rtt = Math.round(t3 - t0 - (m.s - r));
+    }
+
+    // ID per server and room so rooms can't be linked; random when creating
+    async function slotId(sess) {
+        if (sess.slot) return sess.slot;
+        let id;
+        if (!sess.code) id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+        else {
+            const enc = new TextEncoder(), seed = Uint8Array.from(settings.nostrSeed.match(/../g), (x) => parseInt(x, 16));
+            const key = await crypto.subtle.importKey("raw", seed, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+            const where = String(sess.url || "").trim().toLowerCase().replace(/\/+$/, "") + "|" + String(sess.code).toUpperCase().replace(/[^A-Z0-9]/g, "");
+            const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode("stremiosync/server-slot/v1|" + where)));
+            id = Array.from(mac.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+        }
+        sess.slot = id;
+        return id;
+    }
+    let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lastFromServer = 0, restartAt = 0;
+    // the signature this connection's welcome must carry
+    let sentProof = false, expectSig = null, expectRoomSig = null;
+    // the server said it's restarting with the rooms saved: retry quickly for a minute
+    const restarting = () => restartAt && Clock.mono() - restartAt < 60000;
+    const viaNostr = () => !!(S.session && S.session.nostr);
+    // quick clock checks after (re)connecting
+    function clockBurst() {
+        clearInterval(burstT);
+        let n = 0;
+        const [count, gap] = viaNostr() ? [4, 500] : [8, 150];
+        burstT = setInterval(() => { send({ t: "ping", c: clockCheck() }); if (++n >= count) clearInterval(burstT); }, gap);
+    }
+    // backoff with jitter
+    function scheduleReconnect() {
+        const delay = restarting() ? 300 + Math.random() * 700
+            : retries === 0 ? Math.random() * 250 : Math.min(10000, 1000 * 2 ** (retries - 1)) * (0.8 + Math.random() * 0.4);
+        retries++;
+        clearTimeout(retryT);
+        retryT = setTimeout(connect, delay);
+    }
+    function reconnectNow(why) {
+        if (!ws || !S.session || S.session.nostr) return;
+        note("reconnecting:", why);
+        const w = ws; ws = null;
+        w.onclose = null; w.onmessage = null;
+        try { w.close(); } catch (e) { /* ignore */ }
+        clearInterval(burstT);
+        S.conn = "reconnecting"; render();
+        retries = 0;
+        scheduleReconnect();
+    }
+    // no word from the server in 3 s: reconnect
+    setInterval(() => {
+        if (ws && ws.readyState === 1 && S.conn === "connected" && Clock.mono() - lastFromServer > 3000) reconnectNow("nothing from the server for 3 s");
+    }, 500);
+    function onNetworkChange() {
+        if (nl && nl.kick) nl.kick();
+        if (ws) reconnectNow("the network changed");
+    }
+    window.addEventListener("online", onNetworkChange);
+    try { if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", onNetworkChange); } catch (e) { /* not available */ }
+
+    function closeLinks() {
+        clearInterval(burstT); clearTimeout(retryT);
+        if (ws) { const w = ws; ws = null; try { w.close(); } catch (e) { /* ignore */ } }
+        if (nl) { const l = nl; nl = null; l.close(); }
+    }
+    function startSession(sess) {
+        leave(true);
+        S.session = sess;
+        S.sessionAt = Date.now();
+        followOnWelcome = true;
+        S.conn = "connecting"; S.connMsg = "";
+        retries = 0;
+        connect();
+        render();
+        setTimeout(render, BUSY_AFTER + 20);
+    }
+    function connect() {
+        clearTimeout(retryT);
+        const sess = S.session;
+        if (!sess) return;
+        if (sess.nostr) {
+            if (nl) return;
+            resetClock();
+            nl = Nostr.open(sess, {
+                open: () => {
+                    if (!nl) return;
+                    helloAt = Clock.mono();
+                    nl.send({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), room: sess.code || "", create: !sess.code, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff() });
+                    clockBurst();
+                },
+                message: (m) => { if (S.session === sess) onMsg(m); },
+                status: (c) => { if (S.session === sess) { S.conn = c; render(); } },
+                fatal: (msg) => { if (S.session === sess) { nl = null; fail(msg); } },
+                resetClock: (hosting) => { resetClock(); if (!hosting) clockBurst(); },
+                snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: !!(S.room && S.room.wait), maxDiff: S.room && S.room.maxDiff, media: S.room && S.room.media, rs: S.rs }),
+                members: () => ((S.room && S.room.members) || []).map((m) => m.id),
+            }, { seed: settings.nostrSeed });
+            return;
+        }
+        const slot = slotId(sess);
+        let sock;
+        try { sock = new WebSocket(sess.url); } catch (e) { fail(e.message || "Can't connect"); return; }
+        ws = sock;
+        resetClock();
+        sentProof = false; expectSig = null; expectRoomSig = null;
+        let opened = false, hiT = null;
+        const olderRelease = "This server runs an older StremioSync release. Update the server or the plugin so both are the same release.";
+        sock.onopen = () => {
+            opened = true;
+            lastFromServer = Clock.mono();
+            hiT = setTimeout(() => { if (ws === sock && S.session === sess) fail(olderRelease); }, 6000);
+        };
+        // the server speaks first: its release, and what a password proof needs
+        async function greet(hi) {
+            clearTimeout(hiT);
+            if (hi.v !== PROTO) { fail("This server runs a different StremioSync release. Update the plugin or the server so both are the same release."); return; }
+            if (!soundHi(hi)) { fail(sess.label + " doesn't log in safely, so the plugin won't send anything. Check the server's address."); return; }
+            let auth = null;
+            if (hi.auth) {
+                let h = null;
+                try { const k = await keysFor(sess.url, hi.auth); if (k) h = await signHello(k, hi.nonce); } catch (e) { /* treated as none */ }
+                if (!h) { needPassword(sess, false); return; }
+                auth = h.auth; sentProof = true; expectSig = h.expect;
+            }
+            // the code never leaves the plugin: a new room gets its tag and keys, a join proves the code
+            const r = await Auth.room(sess.code), cn = Auth.nonce(), am = Auth.roomMessage(hi.nonce, cn);
+            const room = sess.create ? { roomKeys: { tag: r.tag, stored: Auth.b64(r.stored), server: Auth.b64(r.sk) } }
+                : { room: r.tag, roomAuth: { nonce: cn, proof: Auth.b64(await Auth.proof(r.ck, am)) } };
+            expectRoomSig = sess.create ? null : Auth.b64(await Auth.serverSig(r.sk, am));
+            const id = await slot;
+            if (ws !== sock || sock.readyState !== 1) return;
+            helloAt = Clock.mono();
+            sock.send(JSON.stringify(Object.assign({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), id,
+                create: !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff() }, room, auth ? { auth } : {})));
+            clockBurst();
+        }
+        sock.onmessage = (ev) => {
+            if (ws !== sock) return;
+            lastFromServer = Clock.mono();
+            let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+            if (m.t === "hi") { greet(m); return; }
+            onMsg(m);
+        };
+        sock.onerror = () => { /* onclose follows */ };
+        sock.onclose = () => {
+            if (ws !== sock) return;
+            clearInterval(burstT);
+            ws = null;
+            if (!S.session) return;
+            if (!opened && S.conn === "connecting" && !S.room) {
+                // never connected: probably a bad address or certificate
+                fail("Can't reach " + sess.label + ". Check the address, that the server is up, and that it has a valid HTTPS certificate.");
+                return;
+            }
+            S.conn = "reconnecting";
+            render();
+            scheduleReconnect();
+        };
+    }
+    function fail(msg) {
+        settings.active = null; save();
+        S.session = null; S.room = null; S.rs = null; S.you = null;
+        S.conn = "error"; S.connMsg = msg;
+        closeLinks();
+        render();
+    }
+    function leave(silent) {
+        if (!silent) { settings.active = null; save(); }
+        if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ t: "bye" })); } catch (e) { /* closing */ } }
+        S.session = null; S.room = null; S.rs = null; S.you = null;
+        S.conn = "idle"; S.connMsg = ""; S.rtt = -1;
+        closeLinks();
+        sentKey = null;
+        if (!silent) render();
+    }
+    // times go out in room time (left out until the clock is known)
+    function send(m) {
+        if (typeof m.at === "number") {
+            const hosting = !!(nl && nl.hosting());
+            m = Object.assign({}, m);
+            if (clock.ready || hosting) m.at = Math.round(clock.toRoom(m.at)); else delete m.at;
+        }
+        if (nl) { nl.send(m); return; }
+        if (!ws || ws.readyState !== 1) return;
+        ws.send(JSON.stringify(m));
+    }
+
+    // room views are numbered; Nostr deltas can arrive out of order, so a gap resyncs after 2 s
+    let roomRv = -1, roomPending = [], roomGapSince = 0, resyncAt = 0, arrivals = 0;
+    function takeRoom(m) {
+        if (m.delta) {
+            if (m.rv <= roomRv) return;
+            if (!S.room || m.rv > roomRv + 1) { roomPending.push(m); if (!roomGapSince) roomGapSince = Clock.mono(); return; }
+            setRoom(Nostr.applyRoomDelta(S.room, m));
+        } else {
+            if (typeof m.rv === "number" && m.rv < roomRv) return;
+            setRoom(m);
+        }
+        roomPending = roomPending.filter((d) => d.rv > roomRv).sort((a, b) => a.rv - b.rv);
+        while (roomPending.length && roomPending[0].rv === roomRv + 1) setRoom(Nostr.applyRoomDelta(S.room, roomPending.shift()));
+        if (!roomPending.length) { roomGapSince = 0; resyncAt = 0; }
+    }
+    let roomAt = 0, rsAt = 0;
+    // the newest of the two waiting lists
+    const waitIds = () => inRoom() && S.rs && S.rs.hold
+        ? ((roomAt >= rsAt || !Array.isArray(S.rs.waiting)) && S.room && Array.isArray(S.room.waiting) ? S.room.waiting : S.rs.waiting || []) : [];
+    function setRoom(m) {
+        roomAt = ++arrivals;
+        if (typeof m.rv === "number") roomRv = m.rv;
+        const prevKey = S.room && S.room.media && S.room.media.key;
+        S.room = m;
+        const key = m.media && m.media.key;
+        if (key && key !== prevKey) followPending = true;
+        maybeFollow();
+        render();
+    }
+    function checkRoomGap(now) {
+        if (!roomGapSince || !inRoom() || now - roomGapSince < 2000 || (resyncAt && now - resyncAt < 3000)) return;
+        resyncAt = now;
+        note("missed a room update: asking for everything");
+        send({ t: "resync" });
+    }
+
+    let helloAt = 0;
+    function onMsg(m) {
+        // room times are kept as sent and converted to local time
+        if (m.state && typeof m.state.at === "number") { m.state.rat = m.state.at; m.state.at = clock.toLocal(m.state.at); }
+        if (m.room && m.t === "state") takeRoom(m.room);
+        switch (m.t) {
+            case "pong": onPong(m); return;
+            case "beat": {
+                if (m.room) takeRoom(m.room);
+                const t3 = Clock.mono(), mine = m.clk && S.you && m.clk[S.you];
+                if (Array.isArray(mine) && !(nl && nl.hosting())) {
+                    for (const x of mine) if (Array.isArray(x) && clock.add(x[0] - clockSalt, x[1], m.s, t3)) S.rtt = Math.round(t3 - (x[0] - clockSalt) - (m.s - x[1]));
+                    if (S.rs && typeof S.rs.rat === "number") S.rs.at = clock.toLocal(S.rs.rat);
+                }
+                if (S.room && typeof m.rv === "number" && m.rv > roomRv && !roomGapSince) roomGapSince = t3;
+                return;
+            }
+            case "welcome":
+                // first rough clock reading, from the welcome
+                if (!clock.ready && !(nl && nl.hosting()) && typeof m.srv === "number" && helloAt) clock.add(helloAt, m.srv, m.srv, Clock.mono());
+                if (m.v !== PROTO) { fail(viaNostr() ? "This room's host runs a different StremioSync release. Both of you need the same release: update the plugin." : "This server runs a different StremioSync release. Update the plugin or the server so both are the same release."); return; }
+                if (!viaNostr() && expectSig !== null && m.serverSig !== expectSig) { fail((S.session ? S.session.label : "The server") + " couldn't prove it knows the password, so the plugin didn't trust it. Check the server's address."); return; }
+                if (!viaNostr() && expectRoomSig !== null && m.roomSig !== expectRoomSig) { fail((S.session ? S.session.label : "The server") + " couldn't prove it holds this room, so the plugin didn't trust it. Check the server's address."); return; }
+                visit.key = null; visit.joined = false; visit.settled = false; // a new room: decided afresh on the next tick
+                positionedSeq = null; rdySent = null;
+                S.you = m.you; S.conn = "connected"; S.connMsg = ""; retries = 0; restartAt = 0;
+                roomRv = -1; roomPending = []; roomGapSince = 0; resyncAt = 0;
+                // a server knows rooms only by their tag; Nostr rooms say their code
+                if (S.session) { if (viaNostr()) S.session.code = m.room; S.session.create = false; }
+                // a server can say what its invites say
+                if (S.session && !viaNostr()) S.session.invite = inviteFrom(m.invite);
+                settings.lastCode = roomCode();
+                if (S.session) settings.active = Object.assign({}, S.session, { create: false, at: Date.now() });
+                // remember servers joined by invite
+                if (S.session && !S.session.nostr) { const own = serverURL(S.session.label); addServer(!own.err && own.url === S.session.url ? S.session.label : S.session.url); redrawServers(); }
+                save();
+                // only on joining: a reconnect or a new Nostr host doesn't pull you off what you're watching
+                if (followOnWelcome) { followOnWelcome = false; followPending = true; }
+                render();
+                break;
+            case "room": takeRoom(m); break;
+            case "state": {
+                // the room went on during our catch-up: keep catching up from here
+                const wentOn = !!(S.rs && S.rs.catchup && (S.rs.waiting || []).includes(S.you) && !m.state.paused && (m.action === "resume" || m.action === "play"));
+                // alone, the room just waited for our own player: close what's left of the load
+                const solo = !((S.room && S.room.members) || []).some((x) => x.id !== S.you);
+                if (solo && m.action === "resume" && S.rs && S.rs.hold && !S.rs.catchup) settleAfterLoad();
+                S.rs = m.state;
+                rsAt = ++arrivals;
+                if (Array.isArray(m.waiting)) S.rs.waiting = m.waiting;
+                if (wentOn) { positionedSeq = m.state.seq; note("the room went on without you: catching up from where you are"); }
+                note("room state:", m.action || "?", m.state.paused ? "paused" : "playing", "at", fmt(m.state.pos), m.by ? "by " + (m.byId === S.you ? "you" : "someone") : "");
+                const mine = m.byId === S.you;
+                if (m.by && !mine && m.action && m.action !== "sync" && m.action !== "revert") {
+                    const verbs = { play: "pressed play", pause: "paused", left: "left the player", away: "dropped out, paused for everyone", seek: "jumped to " + fmt(m.state.pos), media: "started " + ((S.room && S.room.media && S.room.media.title) || "a new title"), wait: "opened the title: waiting for them to load", catchup: "is behind: waiting for them to catch up", rate: "set the speed to " + (+(m.state.rate || 1).toFixed(2)) + "×" };
+                    if (verbs[m.action]) toast(m.by + " " + verbs[m.action]);
+                }
+                enforce(true);
+                break;
+            }
+            case "denied": toast(m.msg || "Only the host controls playback", true); break;
+            case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
+            case "error":
+                if (m.code === "password" && S.session && !S.session.nostr) needPassword(S.session, sentProof);
+                else if (m.code === "noroom" && S.session && !S.session.nostr) fail("No room with " + (settings.hideCode ? "that code" : "code " + Nostr.showCode(S.session.code)) + " on " + S.session.label + ". Check the code, or ask for the invite again.");
+                else if (m.code === "taken") fail("Couldn't create the room. Try again.");
+                else if (m.code === "noroom" || m.code === "full" || m.code === "version" || m.code === "password" || m.code === "busy") fail(m.msg); // busy: reconnecting would only add to it
+                else toast(m.msg || "Error", true);
+                break;
+        }
+    }
+
