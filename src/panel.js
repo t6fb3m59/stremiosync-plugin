@@ -66,6 +66,16 @@
                     const bare = id === "invite" && /^insertFrom/.test(e.inputType || "");
                     if (readInvite(el.value, bare)) useInvite(el.value);
                 });
+                // read the invite before the field drops its line breaks, which would run the fun line into the link
+                const raw = (e, text) => {
+                    const one = String(text || "").trim().replace(/\s*[\r\n]+\s*/g, " ");
+                    if (!readInvite(one, id === "invite")) return;
+                    e.preventDefault();
+                    el.value = one;
+                    useInvite(one);
+                };
+                el.addEventListener("paste", (e) => raw(e, e.clipboardData && e.clipboardData.getData("text/plain")));
+                el.addEventListener("drop", (e) => raw(e, e.dataTransfer && e.dataTransfer.getData("text/plain")));
             });
             panel.querySelectorAll("input").forEach((i) => i.addEventListener("input", clearError));
             const enter = (e) => {
@@ -160,9 +170,9 @@
         const invite = makeInvite(sess, code), link = INVITE_PAGE + invite;
         // one line per room, so the text holds still between renders
         const msg = inviteMessage(sess);
-        // one line: single-line fields drop line breaks, which would run the line into the link
-        const text = [msg.text, link, msg.line].filter(Boolean).join(" ");
-        const html = [msg.text && esc(msg.text), `<a href="${esc(link)}">${esc(invite)}</a>` + (msg.line ? "." : ""), msg.line && esc(msg.line)].filter(Boolean).join(" ");
+        // the fun line goes on a line of its own
+        const text = [msg.text, link].filter(Boolean).join(" ") + (msg.line ? "\n" + msg.line : "");
+        const html = [msg.text && esc(msg.text), `<a href="${esc(link)}">${esc(invite)}</a>`].filter(Boolean).join(" ") + (msg.line ? "<br>" + esc(msg.line) : "");
         setHTML(root.getElementById("share"), `<div class="card invite">
             <div class="invite-acts"><button class="btn" data-copy="${esc(text)}" data-html="${esc(html)}">${copyLabel(text, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
             <div class="code-line"><span>Room code</span>${settings.hideCode ? `<span class="code hid" role="img" aria-label="Room code hidden" title="Hidden. Copy invite still works."><span aria-hidden="true">${decoyCode()}</span></span>` : `<span class="code">${esc(Nostr.showCode(code))}</span>`}</div></div>`);
