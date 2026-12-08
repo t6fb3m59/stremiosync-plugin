@@ -1,6 +1,7 @@
-// Builds dist/StremioSync.plugin.js from src/ and assets/: node build.mjs [--version X.Y.Z]
-// Plain Node, no dependencies; the same input gives the same bytes on every system.
+// Builds dist/StremioSync.plugin.js from src/ and assets/: npm ci once, then node build.mjs [--version X.Y.Z]
+// The same input gives the same bytes on every system.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { transformSync } from "esbuild";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -34,12 +35,16 @@ export function source(name) {
         "[\n" + lines(path).map((l) => "        " + JSON.stringify(l) + ",").join("\n") + "\n    ]");
 }
 
+// all modules in one function, as written (unit tests take parts of it)
+export const joined = () => "(function () {\n" + MODULES.map(source).join("") + "})();\n";
+
 export function build(version = "0.0.0") {
     if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error("not a version: " + version);
     const header = read("src/header.js");
     if (!/^ \* @version 0\.0\.0$/m.test(header)) throw new Error("src/header.js needs a ` * @version 0.0.0` line");
+    // Stremio Enhanced reads the header, so it stays as written
     return header.replace(/^ \* @version 0\.0\.0$/m, " * @version " + version)
-        + "(function () {\n" + MODULES.map(source).join("") + "})();\n";
+        + transformSync(joined(), { minify: true, target: "chrome120", legalComments: "none", charset: "utf8" }).code;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

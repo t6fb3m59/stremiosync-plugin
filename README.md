@@ -88,7 +88,7 @@ Nostr rooms are encrypted end to end with the room code, so anyone with the code
 
 ## Development
 
-The source is in `src/`, one file per part, and `assets/` (logos, invite lines). `node build.mjs` joins them into `dist/StremioSync.plugin.js` (plain Node, no dependencies, the same file on every system); check it with `node --check dist/StremioSync.plugin.js` and copy it into Stremio Enhanced's plugins folder to try it.
+The source is in `src/`, one file per part, and `assets/` (logos, invite lines). After `npm ci` once, `node build.mjs` joins and minifies them into `dist/StremioSync.plugin.js` (with esbuild, the same file on every system); check it with `node --check dist/StremioSync.plugin.js` and copy it into Stremio Enhanced's plugins folder to try it.
 
 ## Contributing
 
