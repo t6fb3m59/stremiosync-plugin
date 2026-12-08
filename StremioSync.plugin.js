@@ -123,7 +123,6 @@
         you: null, room: null,
         rs: null, // {paused, pos, at, rate, seq}, at in local ms
         rtt: -1,
-        lastLocalAction: 0,
         open: false,
     };
     const isHost = () => !!(S.room && S.you && S.room.hostId === S.you);
@@ -917,8 +916,8 @@
                 return Object.assign({ t: "room", rv: ++rv, delta: 1 }, d);
             }
             const fullView = () => { if (dirty || !lastView) { const d = takeDelta(); if (d) out(null, d); } return Object.assign({ t: "room", rv }, lastView); };
-            const stateMsg = (action, by, now) => {
-                const m = Object.assign({ t: "state", state: { ...R.state }, action, by, srv: now }, R.hold ? { waiting: R.hold.waiting.slice() } : {});
+            const stateMsg = (action, by, now, byId) => {
+                const m = Object.assign({ t: "state", state: { ...R.state }, action, by, byId: byId || undefined, srv: now }, R.hold ? { waiting: R.hold.waiting.slice() } : {});
                 const d = takeDelta();
                 if (d) { m.room = d; lastRoom = now; }
                 return m;
@@ -948,7 +947,7 @@
                 const at = R.state.at <= heard ? Math.min(heard, now) : now;
                 if (dur > 0 && expected(R.state, at) >= dur - 10) return;
                 R.state = { ...R.state, pos: clampPos(expected(R.state, at)), paused: true, at: now, seq: R.state.seq + 1 };
-                emit(null, stateMsg("away", name, now));
+                emit(null, stateMsg("away", name, now, pub));
             }
             const watchingNow = (m) => !!(m.inPlayer && m.key && m.key === R.media.key);
             function track(pub, m, now, readyNow) {
@@ -957,7 +956,7 @@
                 if (dropped) dropout(pub, m.name, now, now, m.dur);
                 // just opened the title mid-play: not loaded here, whatever the player says yet
                 if (arrived && !readyNow && !R.state.paused) m.driftSeq = -1;
-                if (arrived && !readyNow) holdForNewcomer(m.name, now);
+                if (arrived && !readyNow) holdForNewcomer(pub, m.name, now);
                 // latecomers to a hold are waited for too
                 if (R.hold && !R.hold.catchup && (m.picking || w) && !m.cant && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
                 checkHold(now);
@@ -1008,13 +1007,13 @@
                 R.state = { ...R.state, pos: clampPos(expected(R.state, now)), at: now, paused: true, hold: true, catchup: true, seq: R.state.seq + 1 };
                 R.hold = { waiting, since: now, catchup: true };
                 dirty = true;
-                emit(null, stateMsg("catchup", name, now));
+                emit(null, stateMsg("catchup", name, now, pub));
             }
-            function holdForNewcomer(name, now) {
+            function holdForNewcomer(pub, name, now) {
                 if (!R.wait || R.state.paused || R.hold) return;
                 const old = R.state;
                 R.state = { ...old, seq: old.seq + 1 };
-                if (beginHold(old, false, now)) emit(null, stateMsg("wait", name, now));
+                if (beginHold(old, false, now)) emit(null, stateMsg("wait", name, now, pub));
                 else R.state = old;
             }
 
@@ -1054,7 +1053,7 @@
                         if (Math.abs(R.state.pos - expected(old, now)) >= 1) R.movedSeq = R.state.seq;
                         if (m.t === "play") { mem.drift = 0; mem.driftSeq = R.state.seq; } // their last status may predate the skip
                         if (!(m.t === "play" && held)) beginHold(old, false, now);
-                        emit(null, stateMsg(m.t, mem.name, now));
+                        emit(null, stateMsg(m.t, mem.name, now, pub));
                         break;
                     }
                     case "rate":
@@ -1062,7 +1061,7 @@
                         if (!validRate(m.rate)) break;
                         if (!R.state.paused) R.state = { ...R.state, pos: clampPos(expected(R.state, at)), at };
                         R.state = { ...R.state, rate: m.rate, seq: R.state.seq + 1 };
-                        emit(null, stateMsg("rate", mem.name, now));
+                        emit(null, stateMsg("rate", mem.name, now, pub));
                         break;
                     case "go": if ((isHost || R.mode === "shared") && R.hold) { if (R.hold.catchup) R.excused = R.hold.waiting.slice(); release(now); } break;
                     case "maxDiff": if (isHost) { R.maxDiff = cleanDiff(m.maxDiff); if (!R.maxDiff) { R.excused = []; if (R.hold && R.hold.catchup) release(now); } sendRoom(now); } break;
@@ -1078,7 +1077,7 @@
                             for (const x of R.members.values()) { x.watching = watchingNow(x); x.dur = 0; }
                             beginHold(old, true, now);
                             dirty = true;
-                            emit(null, stateMsg("media", mem.name, now));
+                            emit(null, stateMsg("media", mem.name, now, pub));
                             return;
                         }
                         if (isHost && mem.key === R.media.key) {
@@ -1590,11 +1589,11 @@
                 rsAt = ++arrivals;
                 if (Array.isArray(m.waiting)) S.rs.waiting = m.waiting;
                 if (wentOn) { positionedSeq = m.state.seq; note("the room went on without you: catching up from where you are"); }
-                note("room state:", m.action || "?", m.state.paused ? "paused" : "playing", "at", fmt(m.state.pos), m.by ? "by " + (m.by === settings.name ? "you" : "someone") : "");
-                const mine = Date.now() - S.lastLocalAction < 1500;
+                note("room state:", m.action || "?", m.state.paused ? "paused" : "playing", "at", fmt(m.state.pos), m.by ? "by " + (m.byId === S.you ? "you" : "someone") : "");
+                const mine = m.byId === S.you;
                 if (m.by && !mine && m.action && m.action !== "sync" && m.action !== "revert") {
                     const verbs = { play: "pressed play", pause: "paused", left: "left the player", away: "dropped out, paused for everyone", seek: "jumped to " + fmt(m.state.pos), media: "started " + ((S.room && S.room.media && S.room.media.title) || "a new title"), wait: "opened the title: waiting for them to load", catchup: "is behind: waiting for them to catch up", rate: "set the speed to " + (+(m.state.rate || 1).toFixed(2)) + "×" };
-                    if (verbs[m.action] && !(m.action === "catchup" && m.by === settings.name)) toast(m.by + " " + verbs[m.action]);
+                    if (verbs[m.action]) toast(m.by + " " + verbs[m.action]);
                 }
                 enforce(true);
                 break;
@@ -2869,7 +2868,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
                 const b = e.target.closest && e.target.closest("button[data-act]");
                 if (!b || !S.rs || !S.rs.hold) return;
                 if (b.dataset.act === "go") { note("Start now"); send({ t: "go" }); }
-                else { note("Stay paused"); S.lastLocalAction = Date.now(); send({ t: "pause", pos: S.rs.pos, at: Clock.mono(), rate: S.rs.rate || 1 }); }
+                else { note("Stay paused"); send({ t: "pause", pos: S.rs.pos, at: Clock.mono(), rate: S.rs.rate || 1 }); }
             });
         }
         const ids = waitIds();
@@ -2982,7 +2981,6 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         }
         const now = Clock.mono(), pos = v ? posOf(v) : expectedPos(now);
         note("your player: speed", x + "x → sent to the room");
-        S.lastLocalAction = Date.now();
         send({ t: "rate", pos, at: now, rate: x });
         // adopt it now; the room confirms shortly
         S.rs = Object.assign({}, S.rs, { pos: S.rs.paused ? S.rs.pos : pos, at: S.rs.paused ? S.rs.at : now, rate: x });
@@ -3028,7 +3026,6 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             if (type === "seek") enforce(true);
             return;
         }
-        S.lastLocalAction = Date.now();
         const roomPaused = !!(S.rs && S.rs.paused);
         const pos = typeof o.pos === "number" ? o.pos : type === "seek" ? v.currentTime || 0
             : type === "play" && roomPaused && S.rs && Math.abs(posOf(v) - S.rs.pos) < 1 ? S.rs.pos : posOf(v);
@@ -3091,7 +3088,6 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
                 const media = { key, title: mediaTitle(), src: mySrc.key === key && mySrc.prints ? mySrc.prints : [] };
                 sentSrc = media.src.join();
                 const held = !!(load && load.key === key && load.holdStart);
-                S.lastLocalAction = Date.now(); // ours: no toast about it
                 send({ t: "media", ...media, pos: v.currentTime || 0, paused: held ? false : !!v.paused, at: rt });
                 // adopt it now so the old room state isn't applied
                 S.rs = { paused: !!v.paused, pos: v.currentTime || 0, at: rt, rate: 1, seq: (S.rs && S.rs.seq) || 0 };
@@ -3101,7 +3097,6 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             }
         } else if (v && key && sentKey !== key && (v.duration > 0 || now > vis.since + 1500)) {
             sentKey = key;
-            S.lastLocalAction = Date.now(); // ours: no toast about it
             send({ t: "media", key, title: mediaTitle(), pos: v.currentTime || 0, paused: !!v.paused, at: rt });
         } else if (!key && sentKey !== "") {
             // left the player: send a status right away
