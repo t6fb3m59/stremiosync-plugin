@@ -2397,7 +2397,9 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (catchingUp()) { catchUpTo(v, S.rs.pos); return; }
         if (!S.rs.paused && S.rs.at > now + 2) { awaitStart(v, now); return; }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
-        const drift = posOf(v) - exp;
+        // a seek to this spot is already on its way (the player still shows where it was)
+        const seekUnderway = pending.pos !== null && Date.now() - pending.posAt < 5000 && Math.abs(pending.pos - exp) < 1;
+        const drift = seekUnderway ? 0 : posOf(v) - exp;
         const buffering = !v.paused && readyOf(v) < 3;
         const bigLimit = S.rs.paused ? pausedLimit(v) : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
         const base = S.rs.rate || 1;
