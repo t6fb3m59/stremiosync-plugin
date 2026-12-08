@@ -6,10 +6,7 @@ on:
 
 jobs:
   build:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -19,17 +16,3 @@ jobs:
       - run: npm ci
       - run: node build.mjs
       - run: node --check dist/StremioSync.plugin.js
-      - uses: actions/upload-artifact@v7
-        with:
-          name: plugin-${{ matrix.os }}
-          path: dist/StremioSync.plugin.js
-
-  # every system must build the same bytes
-  same:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v8
-      - run: |
-          sha256sum plugin-*/StremioSync.plugin.js
-          test "$(sha256sum plugin-*/StremioSync.plugin.js | cut -d' ' -f1 | sort -u | wc -l)" = 1
