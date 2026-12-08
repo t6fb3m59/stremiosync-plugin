@@ -34,6 +34,7 @@
         createMode: "shared", autoFollow: true, autoSource: true, leaveOnClose: true, idleLook: "transparent", pill: null,
         toasts: true, // errors always show
         hideCode: false, // for streaming
+        inviteLine: true, // a random line after the invite's link
         dock: "bars", // "bars" or "floating"
         pauseWhen: "anyone", // "anyone", "host" or "off"
         waitAll: false,
@@ -331,7 +332,7 @@
         const own = sess.invite || {};
         const text = own.text != null ? own.text : INVITE_TEXT, lines = own.lines || INVITE_LINES;
         if (sess.line === undefined) sess.line = lines.length ? lines[Math.floor(Math.random() * lines.length)] : "";
-        return { text, line: sess.line };
+        return { text, line: settings.inviteLine === false ? "" : sess.line };
     }
     const makeInvite = (sess, code) => Token.pack(sess, code) || legacyInvite(sess, code);
     const hostOf = (u) => { try { return new URL(u).host; } catch (e) { return String(u); } };
@@ -3755,6 +3756,8 @@ ${SERVERS_CSS}
             description: "Pop-ups when others play, pause or seek. Errors always show." },
         { key: "hideCode", type: "toggle", label: "Hide the room code", def: false,
             description: "For streaming or recording: the room code is masked, and room codes and invites typed or pasted into Join show as dots. Copy invite still works." },
+        { key: "inviteLine", type: "toggle", label: "Fun line in invites", def: true,
+            description: "Copy invite adds a random line after the link, like \"Hope you brought popcorn.\" Turn off for just the text and the link." },
         { key: "dock", type: "select", label: "Watch together button", def: "bars",
             options: [{ label: "In Stremio's bars", value: "bars" }, { label: "Floating (drag to move)", value: "floating" }] },
         { key: "idleLook", type: "select", label: "Floating button while Stremio hides its controls", def: "transparent",
