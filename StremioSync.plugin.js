@@ -2391,8 +2391,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         const drift = posOf(v) - exp;
         const buffering = !v.paused && readyOf(v) < 3;
-        // a paused player within 0.4 s is left alone (a seek can trigger a reload)
-        const bigLimit = S.rs.paused ? 0.4 : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
+        const bigLimit = S.rs.paused ? pausedLimit(v) : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
         const base = S.rs.rate || 1;
         // behind only because of loading at this spot: catch up instead of seeking again
         const loadingGap = !S.rs.paused && positionedSeq === S.rs.seq && drift < 0 && -drift <= jumpLimit();
@@ -2411,11 +2410,14 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (!nudged && Math.abs(realRate(v) - pace) > 0.001) { note("room speed", pace + "x"); setRate(v, pace); }
     }
 
+    // how far off a paused player may be: 0.4 s (a seek can make a browser player reload); mpv seeks paused cheaply,
+    // and its loads start at whole seconds, so it's put exactly in place
+    const pausedLimit = (v) => v.id === BRIDGE || v === mpvShell ? 0.1 : 0.4;
     // scheduled start: hold paused at the start and play at the agreed moment
     let startTimer = null;
     function awaitStart(v, now) {
         if (!v.paused) applyPlay(v, true);
-        if (Math.abs(posOf(v) - S.rs.pos) > 0.4) applySeek(v, S.rs.pos);
+        if (Math.abs(posOf(v) - S.rs.pos) > pausedLimit(v)) applySeek(v, S.rs.pos);
         const seq = S.rs.seq, at = S.rs.at;
         if (startTimer && startTimer.seq === seq && Math.abs(startTimer.at - at) < 1) return;
         if (startTimer) clearTimeout(startTimer.id);
