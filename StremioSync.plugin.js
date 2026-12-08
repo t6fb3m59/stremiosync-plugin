@@ -3018,6 +3018,10 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         away: svg(`<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>`),
         same: svg(`<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 14l2 2 4-4"/>`),
         other: svg(`<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M10 12l4 4M14 12l-4 4"/>`),
+        wait: svg(`<path d="M6 3h12M6 21h12M8 3v3l4 6 4-6V3M8 21v-3l4-6 4 6v3"/>`),
+        ahead: svg(`<path d="M4 6l7 6-7 6zM13 6l7 6-7 6z"/>`),
+        pick: svg(`<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>`),
+        cant: svg(`<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>`),
     };
     const EYE_OFF = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>`;
     const SERVERS_CSS = `
@@ -3127,10 +3131,10 @@ select option{background:var(--ss-modal)}
 .mem .who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .you{flex:none;font-size:11px;font-weight:600;color:var(--ss-faint)}
 .mem.host .av{box-shadow:0 0 0 2px var(--ss-notice)}
-.right{width:84px;flex:none;position:relative;display:flex;justify-content:flex-end;align-items:center;min-height:28px}
-.tag{font-size:12px;color:var(--ss-dim);white-space:nowrap}
+.right{min-width:84px;flex:none;position:relative;display:flex;justify-content:flex-end;align-items:center;gap:8px;min-height:28px}
+.tag{font-size:12px;color:var(--ss-dim);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;cursor:default}.tag .ic{width:16px;height:16px}.tag.wait{color:var(--ss-notice)}
 .mk{display:none;height:28px;padding:0 11px;border-radius:calc(var(--ss-radius) - 3px);border:1px solid color-mix(in srgb,var(--ss-notice) 50%,transparent);background:color-mix(in srgb,var(--ss-notice) 8%,transparent);color:var(--ss-notice);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;transition:background-color var(--ss-ease),color var(--ss-ease)}
-.mem.can:hover .tag{display:none}.mem.can:hover .mk{display:block}.mk:hover{background:var(--ss-notice);color:var(--ss-notice-fg)}
+.mem.can:hover .mk{display:block;order:-1}.mk:hover{background:var(--ss-notice);color:var(--ss-notice-fg)}
 .tg{width:36px;height:21px;border-radius:11px;background:var(--ss-line);position:relative;cursor:pointer;border:0;flex:none;transition:background-color var(--ss-ease)}
 .tg::after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--ss-fg);transition:left var(--ss-ease)}
 .tg.on{background:var(--ss-accent)}.tg.on::after{left:18px}
@@ -3887,19 +3891,22 @@ ${SERVERS_CSS}
         // for the host, hovering someone shows "Make host"
         const list = (S.room && S.room.members) || [];
         setHTML(root.getElementById("mems"), list.map((m) => {
-            let tag;
-            if (S.rs && S.rs.hold && ((S.room && S.room.waiting) || []).includes(m.id)) tag = S.rs.catchup ? "⏳ catching up" : m.pick ? "⏳ choosing a source" : "⏳ loading";
-            else if (m.cant) tag = "can't open it";
-            else if (m.pick) tag = "choosing a source";
-            else if (!m.inPlayer) tag = "browsing";
-            else if (!m.same) tag = "other title";
-            else if (m.buf) tag = "⏳ buffering";
-            else tag = (m.paused ? "❚❚" : "▶") + (typeof m.drift === "number" && Math.abs(m.drift) >= 0.15 ? " " + (m.drift > 0 ? "+" : "") + m.drift.toFixed(1) + "s" : "");
+            // an icon per state, explained on hover
+            const drift = typeof m.drift === "number" && Math.abs(m.drift) >= 0.15 ? m.drift : null;
+            const waited = S.rs && S.rs.hold && ((S.room && S.room.waiting) || []).includes(m.id);
+            const [icon, tip, extra, cls] = waited ? (S.rs.catchup ? [ICON.ahead, "Catching up: the room waits for them"] : m.pick ? [ICON.pick, "Choosing a source: the room waits for them"] : [ICON.wait, "Loading: the room waits for them"]).concat("", " wait")
+                : m.cant ? [ICON.cant, "None of their add-ons can open this title"]
+                : m.pick ? [ICON.pick, "Choosing a source"]
+                : !m.inPlayer ? [ICON.away, "Not watching: browsing Stremio"]
+                : !m.same ? [ICON.other, "Watching another title"]
+                : m.buf ? [ICON.wait, "Loading"]
+                : [m.paused ? ICON.pause : ICON.play, (m.paused ? "Paused" : "Playing") + (drift === null ? ", in step with the room" : ", " + Math.abs(drift).toFixed(1) + " s " + (drift > 0 ? "behind" : "ahead of") + " the room"),
+                    drift === null ? "" : (drift > 0 ? "+" : "−") + Math.abs(drift).toFixed(1) + "s"];
             const me = m.id === S.you, canPromote = isHost() && !m.host;
             return `<div class="mem${m.host ? " host" : ""}${canPromote ? " can" : ""}">
               <div class="av" style="background:${colorFor(m.id)}33;color:${colorFor(m.id)}"${m.host ? ' title="Host: controls the room"' : ""}>${esc((m.name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(m.avatar))}" alt=""></div>
               <div class="nm"><span class="who">${esc(m.name)}</span>${me ? '<span class="you">you</span>' : ""}</div>
-              <div class="right"><span class="tag">${esc(tag)}</span>${canPromote ? `<button class="mk" data-promote="${esc(m.id)}" title="Give ${esc(m.name)} control of the room">Make host</button>` : ""}</div></div>`;
+              <div class="right"><span class="tag${cls || ""}" title="${esc(tip)}" aria-label="${esc(tip)}">${icon}${extra ? `<span>${esc(extra)}</span>` : ""}</span>${canPromote ? `<button class="mk" data-promote="${esc(m.id)}" title="Give ${esc(m.name)} control of the room">Make host</button>` : ""}</div></div>`;
         }).join("") || `<div class="muted">Just you so far.</div>`);
     }
 

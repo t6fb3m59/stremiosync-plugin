@@ -16,9 +16,9 @@
 - `none` while watching: an unsupported setup. External players (VLC, mpv) can't be synced; switch to the built-in player or the built-in mpv, then reopen the stream. See [Supported players](../README.md#supported-players).
 - `mpv-shell` / `mpv-bridge` / `html5` with `sameMedia: false`: they're on a different title. Click **Open host's title** and play it.
 
-**Someone keeps drifting.** Their stream is probably buffering (⏳ in the list). Pick a lower-quality or cached stream. To close a gap now, click the gap number left of the room button to jump to the room, or hold it to catch up with speed while you hold it.
+**Someone keeps drifting.** Their stream is probably buffering (an hourglass next to them in the list; hover an icon there to see what it means). Pick a lower-quality or cached stream. To close a gap now, click the gap number left of the room button to jump to the room, or hold it to catch up with speed while you hold it.
 
-**Friend is on "other title".** They're on another title or episode. Click **Open host's title** and pick any stream, or open the same episode by hand. Sync starts as soon as the title and episode match; which add-on or quality each person uses doesn't matter.
+**Friend shows a crossed-out page in the list.** They're on another title or episode. Click **Open host's title** and pick any stream, or open the same episode by hand. Sync starts as soon as the title and episode match; which add-on or quality each person uses doesn't matter.
 
 ## Rate limits on Nostr
 
