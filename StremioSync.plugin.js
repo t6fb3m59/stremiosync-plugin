@@ -2114,15 +2114,15 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     let load = null;
     // fresh: decide now; otherwise reuse this load's decision
     function startDecision(fresh) {
-        const key = mediaKey(), now = Date.now();
-        if (!fresh && load && load.key === key && now - load.at < 3000) return load;
+        const key = mediaKey(), now = Date.now(), vis = currentVisit();
+        if (!fresh && load && load.vis === vis) return load;
         const rk = S.room && S.room.media && S.room.media.key;
         const controlled = !!(key && inRoom() && S.rs && rk && rk === key);
         // a new title in a waiting room starts paused; the room starts it once everyone has loaded
         const show = (k) => String(k || "").split("/").slice(0, 2).join("/");
         const nextOfRoom = !!(rk && key && rk !== key && !key.startsWith("stream:") && show(rk) === show(key));
         const holdStart = !controlled && !!key && roomWaits() && (isHost() || nextOfRoom);
-        load = { key, at: now, controlled, holdStart, pos: controlled ? Math.max(0, expectedPos(Clock.mono())) : null, paused: controlled ? !!S.rs.paused : null, intended: null };
+        load = { key, vis, at: now, controlled, holdStart, pos: controlled ? Math.max(0, expectedPos(Clock.mono())) : null, paused: controlled ? !!S.rs.paused : null, intended: null };
         note(controlled ? "Stremio starts the room's title → starting it at " + fmt(load.pos) + (load.paused ? ", paused" : ", playing")
             : holdStart ? "Stremio starts " + (isHost() ? "your new title" : "the show's next episode") + " → at its own start, paused until everyone has loaded"
             : "Stremio starts " + (key || "a stream") + " → left as Stremio intends");
@@ -2507,12 +2507,17 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         setTimeout(wait, 100);
     }
 
+    // the title open when the plugin loaded, until the first navigation: its load came before us
+    let bootKey = null, opened = { key: null, at: 0 };
+    window.addEventListener("hashchange", () => { bootKey = null; });
     function currentVisit() {
         const key = mediaKey();
         if (visit.key !== key) {
             const rk = S.room && S.room.media && S.room.media.key;
             // joined: the room was already on this title
-            visit = { key, since: Date.now(), joined: !!(key && inRoom() && S.rs && rk === key), settled: false, stableSince: Date.now() };
+            // when the title was opened: a new room's visit starts afresh on the same video
+            if (opened.key !== key) opened = { key, at: Date.now() };
+            visit = { key, since: Date.now(), openedAt: opened.at, joined: !!(key && inRoom() && S.rs && rk === key), settled: false, atBoot: !!key && key === bootKey };
             pending = { paused: null, pausedAt: 0, pos: null, posAt: 0 };
             appliedRate = null; rateQueue = [];
             if (key) note("entered", key, "→", visit.joined ? "the room's title" : "a title the room isn't on", S.rs ? "(room " + (S.rs.paused ? "paused" : "playing") + ")" : "");
@@ -2522,21 +2527,18 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     const isOurSeek = (t) => pending.pos !== null && Math.abs(t - pending.pos) < 3;
     const hostStarting = () => isHost() && !visit.joined && !visit.settled;
     // the host's new title has reached Stremio's start and is playing (or has been steady for 2.5 s)
-    function hostStartReady(v, vis, now) {
-        if (betweenStreams(v) || atEnd(v)) { vis.stableSince = now; return false; }
-        if (now > vis.since + 30000) return true;
+    function hostStartReady(v, vis) {
+        if (betweenStreams(v) || atEnd(v) || seekingOf(v)) return false;
         const t = v.currentTime || 0;
-        // Stremio's start, if this load began in this visit (a room created on an open video: just wait until it's steady)
-        const L = load && load.key === vis.key && !load.controlled && load.intended !== null && load.at > vis.since - 5000 ? load : null;
-        if (L && L.holdStart) {
-            return !betweenStreams(v) && readyOf(v) >= 3 && !seekingOf(v) && Math.abs(t - L.intended) < 1.5;
-        }
-        if (L) return !v.paused && t > L.intended - 1.5 && t < L.intended + 6;
-        const loaded = readyOf(v) >= 3 || !v.paused;
-        const elapsed = last ? (now - last.wall) / 1000 : 0;
-        const changed = !last || v.paused !== last.paused || Math.abs(t - (last.time + (v.paused ? 0 : elapsed * (realRate(v))))) > 1.5;
-        if (!loaded || changed) vis.stableSince = now;
-        return loaded && now - vis.stableSince >= 2500;
+        // Stremio's start in this visit, since the room began: settled once the player is there
+        const L = load && load.vis === vis && !load.controlled && load.at >= (S.sessionAt || 0) ? load : null;
+        const intended = L && L.intended !== null ? L.intended : 0;
+        if (L && L.holdStart) return readyOf(v) >= 3 && Math.abs(t - intended) < 1.5;
+        if (L) return (readyOf(v) >= 3 || !v.paused) && t > intended - 1.5;
+        // a video already open when the room began, or when the plugin loaded: as soon as it's loaded
+        if (vis.openedAt < (S.sessionAt || 0) || vis.atBoot) return readyOf(v) >= 3 || !v.paused;
+        // otherwise its load is still to come (the last title's video can still be playing), unless there's no controller to see it
+        return !ctl && (readyOf(v) >= 3 || !v.paused);
     }
 
     // in a paused room, pause any play we didn't start inside its own play event
@@ -3131,7 +3133,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 
         // a host's new title is announced once it has started where Stremio put it
         if (v && key && isHost() && !vis.joined && !vis.settled) {
-            if (hostStartReady(v, vis, now)) {
+            if (hostStartReady(v, vis)) {
                 vis.settled = true; sentKey = key;
                 note("your new title started at", fmt(v.currentTime || 0), v.paused ? "(paused)" : "(playing)", "→ the room starts from there");
                 const media = { key, title: mediaTitle(), src: mySrc.key === key && mySrc.prints ? mySrc.prints : [] };
@@ -4259,6 +4261,7 @@ ${SERVERS_CSS}
     }
 
     function init() {
+        bootKey = mediaKey() || null;
         buildUI();
         initPrefs();
         new MutationObserver(enhanceSettingsPage).observe(document.body, { childList: true });
