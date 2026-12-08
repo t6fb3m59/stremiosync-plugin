@@ -1941,7 +1941,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         function trapSet(fn) {
             // the constructor's dispatch assignment lands here; only Stremio's controller gets wrapped
             Object.defineProperty(this, "dispatch", { configurable: true, writable: true, enumerable: true, value: fn });
-            if (isController(this, fn)) { disarm(); adoptController(this, fn); }
+            // players built inside a command are the controller's inner ones, not the controller
+            if (!inStremioCommand && isController(this, fn)) { disarm(); adoptController(this, fn); }
         }
         Object.defineProperty(P, "dispatch", { configurable: true, enumerable: false, get() { return undefined; }, set: trapSet });
         trapT = setTimeout(disarm, 10000);
@@ -1970,7 +1971,14 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         const c = findController();
         if (c) adoptController(c, c.dispatch);
     }
-    window.addEventListener("hashchange", () => { if (isPlayer()) { ctl = null; ctlDispatch = null; armControllerTrap(); } else { ctl = null; ctlDispatch = null; } });
+    window.addEventListener("hashchange", () => {
+        ctl = null; ctlDispatch = null;
+        if (!isPlayer()) return;
+        // the next episode keeps the player open, and its controller
+        const c = findController();
+        if (c && c.dispatch && c.dispatch.__stremiosyncOrig) adoptController(c, c.dispatch);
+        else armControllerTrap();
+    });
     if (isPlayer()) setTimeout(syncController, 0);
     // our own command, through Stremio so its controls stay in step. false: no controller
     function stremioCommand(propName, propValue) {
@@ -1981,7 +1989,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     }
     const roomGate = () => inRoom() && !!S.rs && sameMedia();
     function gateCommand(self, action, options, orig) {
-        const pass = (a) => { inStremioCommand = true; try { return orig.call(self, a, options); } finally { inStremioCommand = false; } };
+        let called = false;
+        const pass = (a) => { called = true; inStremioCommand = true; try { return orig.call(self, a, options); } finally { inStremioCommand = false; } };
         if (ourCommand || !action || typeof action !== "object") return pass(action);
         try {
             if (action.type === "command" && action.commandName === "load") { loadedAt = Date.now(); return pass(startCommand(action)); }
@@ -2020,7 +2029,10 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             pending.pos = pos; pending.posAt = Date.now();
             localAction("seek", v, { pos, viaStremio: true });
             return pass(action);
-        } catch (e) { log("gate", e); return pass(action); }
+        } catch (e) {
+            if (called) throw e; // Stremio's own error: never run its command twice
+            log("gate", e); return pass(action);
+        }
     }
     // in a room, the load starts at the room's position and play state
     function startCommand(action) {
