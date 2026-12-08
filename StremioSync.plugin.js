@@ -2433,7 +2433,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             startTimer = null;
             if (!S.rs || S.rs.paused || S.rs.seq !== seq) return;
             const p = getVideo();
-            if (p && p.paused) { applyPlay(p, false); note("started together with the room"); }
+            if (p && p.paused) { applyPlay(p, false); note("started together with the room"); settleAfterLoad(); } // a player can take a moment to start
             enforce(false);
         }, Math.max(0, at - now)) };
     }
