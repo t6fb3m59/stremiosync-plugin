@@ -1449,13 +1449,24 @@
             this.ipc = ipc; this.id = "stremiosync-mpv";
             this._pos = 0; this._at = 0; this._paused = true; this._speed = 1; this._duration = 0; this.lastUpdate = 0;
             this._seeking = false; this._cache = false;
+            // loaded as Stremio sees it: Stremio Enhanced's video-ready for the latest load
+            this._loadId = null; this._ready = true;
+            this._seekAt = 0; this._seekSeen = false;
             ipc.addEventListener("message", (evt) => this._onMessage(evt && evt.data));
         }
         _send(action, payload) { sendShell(action, payload); }
         _onMessage(raw) {
             let msg = raw;
             if (typeof raw === "string") { try { msg = JSON.parse(raw); } catch (e) { return; } }
-            if (!msg || !Array.isArray(msg.args) || msg.args[0] !== "mpv-prop-change" || !msg.args[1]) return;
+            if (!msg || !Array.isArray(msg.args) || !msg.args[1]) return;
+            if (msg.args[0] === "mpv-event-video-ready") {
+                const { loadId, ready } = msg.args[1];
+                if (!Number.isSafeInteger(loadId)) return;
+                if (!ready && (this._loadId === null || loadId > this._loadId)) { this._loadId = loadId; this._ready = false; }
+                else if (ready && (this._loadId === null || loadId === this._loadId)) { this._pos = this.currentTime; this._at = Clock.mono(); this._loadId = loadId; this._ready = true; }
+                return;
+            }
+            if (msg.args[0] !== "mpv-prop-change") return;
             const { name, data } = msg.args[1];
             const now = Clock.mono();
             if (name === "time-pos") {
@@ -1475,24 +1486,33 @@
             } else if (name === "seeking") {
                 this._pos = this.currentTime; this._at = now; // freeze, or count on from now
                 this._seeking = !!data;
+                if (data) this._seekSeen = true; else this._seekAt = 0;
                 if (!data) this.dispatchEvent(new Event("seeked"));
             } else if (name === "paused-for-cache") {
                 this._pos = this.currentTime; this._at = now;
                 this._cache = !!data;
             }
         }
+        // what goes out to mpv: a new file isn't loaded, and a seek counts as loading until mpv says (or 0.7 s of silence)
+        noteOut(action, payload) {
+            if (!Array.isArray(payload)) return;
+            if (action === "mpv-command" && (payload[0] === "loadfile" || payload[0] === "stop")) this._ready = false;
+            const seek = (action === "mpv-command" && payload[0] === "seek") || (action === "mpv-set-prop" && payload[0] === "time-pos");
+            if (seek) { this._seekAt = Clock.mono(); this._seekSeen = false; }
+        }
+        get _seekPending() { return this._seekAt > 0 && !this._seekSeen && Clock.mono() - this._seekAt < 700; }
         get active() { return this.lastUpdate > 0; }
-        get seeking() { return this._seeking; }
-        get readyState() { return !this.active ? 0 : this._seeking || this._cache ? 1 : 4; }
+        get seeking() { return this._seeking || this._seekPending; }
+        get readyState() { return !this.active ? 0 : !this._ready || this.seeking || this._cache ? 1 : 4; }
         get paused() { return this._paused; }
         get duration() { return this._duration; }
         get currentTime() {
-            if (this._paused || this._seeking || this._cache || !this._at) return this._pos; // not moving while it loads
+            if (this._paused || this.seeking || this._cache || !this._ready || !this._at) return this._pos; // not moving while it loads
             return this._pos + Math.min(2, (Clock.mono() - this._at) / 1000) * this._speed;
         }
         set currentTime(t) {
             t = Math.max(0, Number(t) || 0);
-            this._pos = t; this._at = Clock.mono(); this._seeking = true;
+            this._pos = t; this._at = Clock.mono();
             this._send("mpv-command", ["seek", String(t), "absolute"]);
         }
         get playbackRate() { return this._speed; }
@@ -1903,6 +1923,12 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 
     // --- built-in mpv shell channel
     let ourShellMessage = false;
+    function noteShellOut(data) {
+        if (!mpvShell) return;
+        let msg;
+        try { msg = typeof data === "string" ? JSON.parse(data) : data; } catch (e) { return; }
+        if (msg && msg.type === 6 && Array.isArray(msg.args)) mpvShell.noteOut(msg.args[0], msg.args[1]);
+    }
     function rewriteShellMessage(data) {
         let msg;
         try { msg = typeof data === "string" ? JSON.parse(data) : data; } catch (e) { return data; }
@@ -2072,6 +2098,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     function sendShell(action, payload) {
         const ipc = window.ipc;
         if (!ipc || typeof ipc.postMessage !== "function") return;
+        if (mpvShell) mpvShell.noteOut(action, payload);
         ourShellMessage = true;
         try { ipc.postMessage(JSON.stringify({ type: 6, args: [action, payload] })); } catch (e) { /* ignore */ } finally { ourShellMessage = false; }
     }
@@ -2080,6 +2107,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             if (!obj || typeof obj[name] !== "function" || obj[name].__stremiosync) return;
             const orig = obj[name];
             const wrapped = function (data) {
+                if (!ourShellMessage) noteShellOut(data);
                 const out = ourShellMessage ? data : rewriteShellMessage(data);
                 if (out === null) return undefined;
                 return orig.call(this, out);
@@ -2107,6 +2135,10 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     }
     // leave the player alone between streams and at the end
     const BRIDGE = "stremio-shell-bridge-video";
+    // the bridge always says it's loaded: mpv's own reports on the shell channel say whether it is
+    const mpvSays = (v) => v.id === BRIDGE && !!mpvShell && mpvShell.active;
+    const readyOf = (v) => !v ? 0 : mpvSays(v) ? mpvShell.readyState : typeof v.readyState === "number" ? v.readyState : 4;
+    const seekingOf = (v) => !!v && (!!v.seeking || (mpvSays(v) && mpvShell.seeking));
     const betweenStreams = (v) => !!v && typeof HTMLMediaElement !== "undefined" && v instanceof HTMLMediaElement &&
         v.id !== BRIDGE && (!v.currentSrc || v.readyState === 0);
     const atEnd = (v) => !!v && (v.ended === true ||
@@ -2223,11 +2255,10 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         // Stremio's start, if this load began in this visit (a room created on an open video: just wait until it's steady)
         const L = load && load.key === vis.key && !load.controlled && load.intended !== null && load.at > vis.since - 5000 ? load : null;
         if (L && L.holdStart) {
-            const loadedHere = v.id === BRIDGE || typeof v.readyState !== "number" || v.readyState >= 3;
-            return !betweenStreams(v) && loadedHere && !v.seeking && Math.abs(t - L.intended) < 1.5;
+            return !betweenStreams(v) && readyOf(v) >= 3 && !seekingOf(v) && Math.abs(t - L.intended) < 1.5;
         }
         if (L) return !v.paused && t > L.intended - 1.5 && t < L.intended + 6;
-        const loaded = typeof v.readyState !== "number" || v.readyState >= 3 || !v.paused;
+        const loaded = readyOf(v) >= 3 || !v.paused;
         const elapsed = last ? (now - last.wall) / 1000 : 0;
         const changed = !last || v.paused !== last.paused || Math.abs(t - (last.time + (v.paused ? 0 : elapsed * (realRate(v))))) > 1.5;
         if (!loaded || changed) vis.stableSince = now;
@@ -2289,7 +2320,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             if (age >= 0 && age < 250) return f.media + age / 1000 * (realRate(v));
         }
         const t = v.currentTime || 0, r = reported.get(v);
-        if (r && r.t === t && !v.paused && !v.seeking && !(typeof v.readyState === "number" && v.readyState < 3)) {
+        if (r && r.t === t && !v.paused && !seekingOf(v) && readyOf(v) >= 3) {
             const age = performance.now() - r.at;
             if (age >= 0 && age < 1000) return t + age / 1000 * realRate(v);
         }
@@ -2359,7 +2390,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (!S.rs.paused && S.rs.at > now + 2) { awaitStart(v, now); return; }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         const drift = posOf(v) - exp;
-        const buffering = !v.paused && v.readyState !== undefined && v.readyState < 3 && v.id !== "stremio-shell-bridge-video";
+        const buffering = !v.paused && readyOf(v) < 3;
         // a paused player within 0.4 s is left alone (a seek can trigger a reload)
         const bigLimit = S.rs.paused ? 0.4 : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
         const base = S.rs.rate || 1;
@@ -2431,7 +2462,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (jumpCatch && Date.now() > jumpCatchUntil) { jumpCatch = false; note("catching up after the jump: given up after 30 s"); catchupOff(v); return; }
         if (holdCatch || jumpCatch) {
             if (drift === 0 && !S.rs.paused) return; // loading after a jump
-            if (jumpCatch && (Date.now() < jumpSettleAt || v.seeking || v.readyState < 3)) return; // judge once the jump has loaded
+            if (jumpCatch && (Date.now() < jumpSettleAt || seekingOf(v) || readyOf(v) < 3)) return; // judge once the jump has loaded
             if (a <= MANUAL_DONE) {
                 // after a jump, done once steady for 2 s: a fresh seek often stutters while its buffer fills
                 if (jumpCatch && !jumpSteadySince) jumpSteadySince = Date.now();
@@ -2790,8 +2821,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     function inPlaceFor(v, now) {
         if (!v || !S.rs || !sameMedia() || betweenStreams(v) || atEnd(v) || !!v.paused !== !!S.rs.paused) return false;
         if (Math.abs(posOf(v) - expectedPos(now)) > 1.0) return false;
-        if (v.seeking) return false;
-        return v.id === BRIDGE || typeof v.readyState !== "number" || v.readyState >= 3;
+        return !seekingOf(v) && readyOf(v) >= 3;
     }
 
     let lastTickWall = Date.now(), lastTickMono = Clock.mono(), noCtlNoted = false;
@@ -2898,7 +2928,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             const hosting = !!(nl && nl.hosting());
             send({
                 t: "status", key, inPlayer: !!key, paused: v ? !!v.paused : true,
-                buf: !!(v && v.readyState !== undefined && v.readyState < 3 && v.id !== "stremio-shell-bridge-video"),
+                buf: !!v && readyOf(v) < 3,
                 pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(),
                 dur: v && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
                 rdy: inPlace ? S.rs.seq : undefined,

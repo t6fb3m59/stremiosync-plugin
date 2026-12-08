@@ -50,7 +50,7 @@ The plugin picks the first one that applies:
 
 1. **HTML5 player:** the page's real `<video>` element.
 2. **Built-in mpv, stand-in:** Stremio Enhanced's virtual `<video id="stremio-shell-bridge-video">`, which forwards to libmpv. It is only created in some sessions, so it isn't relied on.
-3. **Built-in mpv, direct:** the plugin talks to mpv through the desktop-shell transport Stremio Enhanced injects (`window.ipc`). It sends `{type:6,args:['mpv-set-prop',['pause',…]]}` / `['mpv-command',['seek',t,'absolute']]`, follows `mpv-prop-change` events (`time-pos`, `pause`, `path`, `speed`) and extrapolates the position between them.
+3. **Built-in mpv, direct:** the plugin talks to mpv through the desktop-shell transport Stremio Enhanced injects (`window.ipc`). It sends `{type:6,args:['mpv-set-prop',['pause',…]]}` / `['mpv-command',['seek',t,'absolute']]`, follows `mpv-prop-change` events (`time-pos`, `pause`, `path`, `speed`) and extrapolates the position between them. A new file counts as loading until Stremio Enhanced's `mpv-event-video-ready` says it's ready (as Stremio's own player waits for), and a seek until mpv reports it done. The stand-in always says it has loaded, so its readiness comes from these same reports.
 4. **External players (VLC, mpv):** they run in their own windows with their own controls, which the plugin can't see or hold, so they can't be synced.
 
 If no player can be controlled while you're in the player, the plugin says so instead of failing silently. `StremioSyncDebug().player` shows which path is in use.
