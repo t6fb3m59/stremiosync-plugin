@@ -1864,14 +1864,19 @@
     // "Play host's version" button next to Stremio's Resume
     let hostBtn = null;
     const QUALITY = /\b(4320p|2160p|1440p|1080p|720p|576p|480p|360p|8k|4k|uhd)\b/i;
-    function sourceLabel(a) {
+    function sourceLabel(src) {
         // "Comet | ElfHosted" → "Comet"
-        const chars = [...(a.getAttribute("title") || "").split("|")[0].replace(/\s+/g, " ").trim()];
+        const chars = [...src.addon.split("|")[0].replace(/\s+/g, " ").trim()];
         const addon = chars.length > 24 ? chars.slice(0, 23).join("").trim() + "…" : chars.join("");
-        const q = (QUALITY.exec(a.textContent || "") || [])[1] || "";
+        const q = (QUALITY.exec(src.text) || [])[1] || "";
         return { addon, q: /^\d/.test(q) ? q.toLowerCase() : q.toUpperCase() };
     }
-    function syncHostButton(rm, links) {
+    // Stremio's own card for a source when it's on screen, so Stremio does what a click does; otherwise its link
+    function playSource(href) {
+        const a = [...document.querySelectorAll('a[href^="#/player/"]')].find((x) => x.getAttribute("href") === href && !hasClass(x, "play-button"));
+        if (a) a.click(); else location.hash = href.slice(1);
+    }
+    function syncHostButton(rm, first) {
         // found by the row's shape: the home page stays mounted underneath
         const actions = [...document.querySelectorAll('[class*="actions-"]')].reverse()
             .find((e) => hasClass(e, "actions-") && [...e.children].some((c) => hasClass(c, "secondary-")));
@@ -1879,7 +1884,6 @@
         const own = !play;
         if (isHost() || !actions || !rm.src || !rm.src.length) { if (hostBtn) { hostBtn.remove(); hostBtn = null; } return; }
         if (hostBtn && hostBtn.classList.contains("ss-own") !== own) { hostBtn.remove(); hostBtn = null; }
-        const first = links.find((a) => a.hasAttribute("data-stremiosync-match"));
         // only shown while a source has the host's file, like Resume
         if (!first) { if (hostBtn) { hostBtn.remove(); hostBtn = null; } return; }
         const state = "ready";
@@ -1903,11 +1907,11 @@
             sub.append(addon, q);
             hostBtn.append(ic, label, sep, sub);
             const go = () => {
-                const m = [...document.querySelectorAll('a[data-stremiosync-match]')].find((a) => !hasClass(a, "play-button"));
+                const m = hostBtn && hostBtn.__src;
                 if (!m) return;
-                note("Play host's version: your source", (m.getAttribute("title") || "").slice(0, 40));
+                note("Play host's version: your source from", sourceLabel(m).addon);
                 if (pick) pick.done = true;
-                m.click();
+                playSource(m.href);
             };
             hostBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); go(); });
             hostBtn.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
@@ -1921,7 +1925,8 @@
             const h = peer ? Math.round(peer.getBoundingClientRect().height) + "px" : "";
             if (hostBtn.style.height !== h) hostBtn.style.height = h;
         }
-        const lab = first ? sourceLabel(first) : { addon: "", q: "" };
+        hostBtn.__src = first;
+        const lab = sourceLabel(first);
         const key = state + "|" + lab.addon + "|" + lab.q;
         if (hostBtn.__state === key) return;
         hostBtn.__state = key;
@@ -1936,7 +1941,7 @@
         if (lab.addon) hostBtn.title = "Plays " + lab.addon + (lab.q ? " " + lab.q : "") + ", the source of yours with the host's file"; else hostBtn.removeAttribute("title");
     }
     let marksStyled = false;
-    function scanSources() {
+    async function scanSources() {
         const rm = S.room && S.room.media;
         if (!inRoom() || !rm || !rm.key || !onTitlePage(rm.key)) {
             if (pick && Date.now() - pick.since > 3000) pick = null;
@@ -1973,80 +1978,103 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 @media (max-width:360px){.stremiosync-hostver .ss-sep,.stremiosync-hostver .ss-sub{display:none}}`;
             document.head.appendChild(st);
         }
+        const src = await readSources(rm.key);
+        // moved on while reading
+        if (!S.room || S.room.media !== rm || !onTitlePage(rm.key)) return;
         const want = rm.src || [];
-        const links = [...document.querySelectorAll('a[href^="#/player/"]')].filter((a) => linkKey(a.getAttribute("href")) === rm.key);
+        const links = src.links;
         if (pick && links.length && !pick.firstLinkAt) {
             pick.firstLinkAt = Date.now();
             note("title page: your sources are listed; looking for the host's file (" + (want.length ? want.length + " fingerprints" : "the host's file isn't known") + ")");
         }
-        if (pick && !pick.done && links.length !== pick.seen) {
-            pick.seen = links.length;
-            const marked = links.filter((a) => a.hasAttribute("data-stremiosync-match")).length;
-            note("title page: " + links.length + " sources, " + marked + " with the host's file");
+        const prints = await Promise.all(links.map((l) => sourcePrints(streamSeg(l.href), rm.key)));
+        const matches = want.length ? links.filter((l, i) => prints[i].some((f) => want.includes(f))) : [];
+        if (pick && !pick.done && (links.length !== pick.seen || src.answered !== pick.seenAnswered)) {
+            pick.seen = links.length; pick.seenAnswered = src.answered;
+            note("title page: " + links.length + " sources, " + matches.length + " with the host's file" + (src.answered ? ", every add-on has answered" : ""));
         }
-        for (const a of links) {
-            const href = a.getAttribute("href");
-            sourcePrints(streamSeg(href), rm.key).then((p) => {
-                if (a.getAttribute("href") !== href) return;
-                // skip the Resume button, which links to a source too
-                const match = want.length && p.some((f) => want.includes(f)) && !hasClass(a, "play-button");
-                // move the card up with CSS order instead of reordering Stremio's list
-                let item = a.__ssItem;
-                if (!item && (match || a.hasAttribute("data-stremiosync-match"))) {
-                    item = a;
-                    while (item.parentElement && item.parentElement !== document.body && !/flex|grid/.test(getComputedStyle(item.parentElement).display)) item = item.parentElement;
-                    a.__ssItem = item;
-                }
-                item = item || a;
-                // the host's sources are matched but not marked
-                const shown = !isHost();
-                if (match) {
-                    const val = shown ? "" : "self";
-                    if (a.getAttribute("data-stremiosync-match") !== val) a.setAttribute("data-stremiosync-match", val);
-                    if (shown && !item.hasAttribute("data-stremiosync-first")) item.setAttribute("data-stremiosync-first", "");
-                    if (!shown && item.hasAttribute("data-stremiosync-first")) item.removeAttribute("data-stremiosync-first");
-                } else {
-                    if (a.hasAttribute("data-stremiosync-match")) a.removeAttribute("data-stremiosync-match");
-                    if (item.hasAttribute("data-stremiosync-first")) item.removeAttribute("data-stremiosync-first");
-                }
-            });
-        }
-        if (!page || page.key !== rm.key) page = { key: rm.key, at: Date.now(), linksAt: 0, fromRoom: !!(arrivedFromRoom && arrivedFromRoom.key === rm.key && Date.now() - arrivedFromRoom.at < 5000), scrolled: false };
-        if (links.length && !page.linksAt) page.linksAt = Date.now();
-        syncHostButton(rm, links);
-        const firstMark = links.find((a) => a.hasAttribute("data-stremiosync-match"));
+        markSources(new Set(matches.map((l) => l.href)));
+        if (!page || page.key !== rm.key) page = { key: rm.key, fromRoom: !!(arrivedFromRoom && arrivedFromRoom.key === rm.key && Date.now() - arrivedFromRoom.at < 5000), scrolled: false };
+        syncHostButton(rm, matches[0] || null);
+        const firstMark = [...document.querySelectorAll('a[data-stremiosync-match=""]')].find((a) => !hasClass(a, "play-button"));
         if (firstMark && !isHost() && page.fromRoom && !page.scrolled && !(pick && settings.autoSource)) {
             page.scrolled = true;
             try { firstMark.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* ignore */ }
         }
-        // sources without the title in their links: none of your add-ons knows this title, so it can't be the room's here
-        const bare = !links.length && [...document.querySelectorAll('a[href^="#/player/"]')].some((a) => !linkKey(a.getAttribute("href")));
         if (links.length && cantOpen && cantOpen.key === rm.key) cantOpen = null;
-        if (!bare) page.bareAt = 0;
-        else if (!page.bareAt) page.bareAt = Date.now();
-        else if (Date.now() - page.bareAt > 3000 && !(cantOpen && cantOpen.key === rm.key)) titleUnknown(rm.key);
+        // every add-on answered with sources that don't carry the title: none of yours knows it, so it can't be the room's here
+        if (src.bare && src.answered && !(cantOpen && cantOpen.key === rm.key)) titleUnknown(rm.key);
         if (!pick || pick.done || pick.key !== rm.key) return;
-        // Stremio's loading line under the sources: hidden once every add-on has answered (trusted once it has shown loading)
-        if (document.querySelector('[class*="loading-line"][aria-hidden="false"]')) pick.sawLoading = true;
-        if (!pick.answeredAt && (pick.sawLoading || links.length) && document.querySelector('[class*="loading-line"][aria-hidden="true"]')) {
-            pick.answeredAt = Date.now();
-            note("title page: all your add-ons have answered");
-        }
-        const first = links.find((a) => a.hasAttribute("data-stremiosync-match"));
-        const gaveUp = pick.answeredAt ? Date.now() - pick.answeredAt > 1000 : pick.firstLinkAt && Date.now() - pick.firstLinkAt > 10000;
-        if (first) {
+        if (matches.length) {
             pick.done = true;
             note("playing your source with the host's file");
             toast("Playing the host's file from your sources");
-            first.click();
-        } else if (gaveUp && !bare) {
+            playSource(matches[0].href);
+        } else if (src.answered && !src.bare) {
             pick.done = true;
-            note("none of your sources has the host's file");
-            const all = document.querySelectorAll('a[href^="#/player/"]').length;
-            note("no source with the host's file:", links.length, "sources for this title,", all, "player links on the page");
+            note("no source with the host's file:", links.length, "sources for this title,", src.all, "in all");
             toast(want.length ? "None of your sources has the host's file: pick one to watch along" : "Pick a source to watch along");
             hideCover("none of your sources has the host's file");
         }
+    }
+    // marks Stremio's cards for sources with the host's file (the host's own are matched but not marked) and moves them up with CSS order
+    function markSources(hrefs) {
+        const shown = !isHost();
+        for (const a of document.querySelectorAll('a[href^="#/player/"]')) {
+            const match = hrefs.has(a.getAttribute("href")) && !hasClass(a, "play-button");
+            if (!match && !a.hasAttribute("data-stremiosync-match") && !a.__ssItem) continue;
+            let item = a.__ssItem;
+            if (!item && match) {
+                item = a;
+                while (item.parentElement && item.parentElement !== document.body && !/flex|grid/.test(getComputedStyle(item.parentElement).display)) item = item.parentElement;
+                a.__ssItem = item;
+            }
+            item = item || a;
+            if (match) {
+                const val = shown ? "" : "self";
+                if (a.getAttribute("data-stremiosync-match") !== val) a.setAttribute("data-stremiosync-match", val);
+                if (shown !== item.hasAttribute("data-stremiosync-first")) item.toggleAttribute("data-stremiosync-first", shown);
+            } else {
+                if (a.hasAttribute("data-stremiosync-match")) a.removeAttribute("data-stremiosync-match");
+                if (item.hasAttribute("data-stremiosync-first")) item.removeAttribute("data-stremiosync-first");
+            }
+        }
+    }
+    // Stremio's core, as window.core (window.services.core.transport in some builds)
+    function stremioCore() {
+        const c = window.core && typeof window.core.getState === "function" ? window.core
+            : window.services && window.services.core && window.services.core.transport;
+        return c && typeof c.getState === "function" ? c : null;
+    }
+    async function coreState(name) {
+        try { const c = stremioCore(); return c ? await c.getState(name) : null; } catch (e) { return null; }
+    }
+    // the title page's sources as Stremio's core holds them (never the add-ons themselves: their addresses can hold keys)
+    let srcState = null;
+    async function readSources(key) {
+        const md = await coreState("meta_details");
+        const sel = md && md.selected, mp = sel && sel.metaPath, sp = sel && sel.streamPath;
+        const parts = key.split("/").map(decodeURIComponentSafe);
+        const here = !!(mp && sp && sp.type === parts[0] && mp.id === parts[1] && sp.id === (parts[2] || parts[1]));
+        const groups = here && Array.isArray(md.streams) ? md.streams : [];
+        const all = [];
+        for (const g of groups) {
+            const c = g && g.content;
+            if (!c || c.type !== "Ready" || !Array.isArray(c.content)) continue;
+            const m = g.addon && g.addon.manifest, addon = m && typeof m.name === "string" ? m.name : "";
+            for (const st of c.content) {
+                const href = st && st.deepLinks && st.deepLinks.player;
+                if (typeof href === "string" && href.startsWith("#/player/")) all.push({ href, addon, text: [st.name, st.description, st.title].filter((x) => typeof x === "string").join("\n") });
+            }
+        }
+        const links = all.filter((l) => linkKey(l.href) === key);
+        srcState = {
+            key, links, all: all.length,
+            // every add-on has answered (none still loading)
+            answered: groups.length > 0 && groups.every((g) => g && g.content && g.content.type !== "Loading"),
+            bare: !links.length && all.some((l) => !linkKey(l.href)),
+        };
+        return srcState;
     }
     // none of your add-ons can show the room's title: you stay where you are, the room doesn't wait, the panel says why
     function titleUnknown(key, byAddons) {
@@ -2058,14 +2086,17 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (uiBuilt && !S.open) toggle();
         else { lastView = ""; render(); }
     }
-    setInterval(scanSources, 400);
+    let scanning = false;
+    setInterval(() => { if (scanning) return; scanning = true; scanSources().finally(() => { scanning = false; }); }, 400);
     function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
-    function mediaTitle() {
-        const el = document.querySelector('[class*="player-container"] [class*="nav-bar"] [class*="title"], [class*="player-container"] [class*="title"]');
-        const t = (el && el.textContent || "").trim();
-        if (t) return t.slice(0, 120);
-        return (document.title || "").replace(/^Stremio\s*[-–]\s*/i, "").slice(0, 120) || mediaKey();
-    }
+    // the player's title as Stremio's core has it
+    let playerTitle = "";
+    setInterval(async () => {
+        if (!isPlayer()) { playerTitle = ""; return; }
+        const p = await coreState("player");
+        playerTitle = p && typeof p.title === "string" ? p.title.replace(/\s+/g, " ").trim() : "";
+    }, 500);
+    const mediaTitle = () => playerTitle.slice(0, 120) || mediaKey();
     function fmt(sec) {
         sec = Math.max(0, Math.floor(sec || 0));
         const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
@@ -2370,10 +2401,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     // whether any of your add-ons can show this title, as Stremio decides for its title page; null when it can't be told
     async function addonsKnow(key) {
         try {
-            // Stremio Web's core, as window.core (window.services.core.transport in some builds)
-            const core = window.core && typeof window.core.getState === "function" ? window.core
-                : window.services && window.services.core && window.services.core.transport;
-            if (!core || typeof core.getState !== "function") return null;
+            const core = stremioCore();
+            if (!core) return null;
             const ctx = await core.getState("ctx");
             const addons = ctx && ctx.profile && ctx.profile.addons;
             if (!Array.isArray(addons)) return null;
@@ -2447,7 +2476,6 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     // from the player, go home first: opening a title page straight away can leave its sources loading forever
     let titleNav = 0;
     const playerGone = () => !isPlayer() && !document.querySelector('[class*="player-container"]');
-    const sourcesStuck = () => !document.querySelector('a[class*="stream-"]') && !!document.querySelector('[class*="placeholder"],[class*="loading"],[class*="spinner"]');
     let following = null;
     function goToTitle(key, page, retry) {
         const nav = ++titleNav;
@@ -2458,9 +2486,12 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             if (arrivedFromRoom && arrivedFromRoom.key === key) arrivedFromRoom.at = Date.now();
             location.hash = page.slice(1);
             if (retry) return;
-            setTimeout(() => {
-                if (nav !== titleNav || !onTitlePage(key) || !sourcesStuck()) return;
-                note("title page still loading its sources after 6 s → opening it again");
+            // Stremio sometimes never loads a title page opened right after the player: one more try
+            setTimeout(async () => {
+                if (nav !== titleNav || !onTitlePage(key)) return;
+                const src = await readSources(key);
+                if (nav !== titleNav || !onTitlePage(key) || src.links.length || src.answered) return;
+                note("title page still without sources after 6 s → opening it again");
                 goToTitle(key, page, true);
             }, 6000);
         };
