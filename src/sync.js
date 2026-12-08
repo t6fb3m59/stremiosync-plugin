@@ -299,13 +299,15 @@
         if (pastEnd(v, exp)) return;
         // the room waits for us: play on (faster) up to its position
         if (catchingUp()) { catchUpTo(v, S.rs.pos); return; }
+        catchupHalted = false;
         if (!S.rs.paused && S.rs.at > now + 2) { awaitStart(v, now); return; }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         // a seek to this spot is already on its way (the player still shows where it was)
         const seekUnderway = pending.pos !== null && Date.now() - pending.posAt < 5000 && Math.abs(pending.pos - exp) < 1;
         const drift = seekUnderway ? 0 : posOf(v) - exp;
         const buffering = !v.paused && readyOf(v) < 3;
-        const bigLimit = S.rs.paused ? pausedLimit(v) : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
+        // in place since the room last moved: a paused player keeps its own frame, and catches up once playing
+        const bigLimit = S.rs.paused ? (carried() ? Infinity : pausedLimit(v)) : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
         const base = S.rs.rate || 1;
         // behind only because of loading at this spot: catch up instead of seeking again
         const loadingGap = !S.rs.paused && positionedSeq === S.rs.seq && drift < 0 && -drift <= jumpLimit();
@@ -331,7 +333,7 @@
     let startTimer = null;
     function awaitStart(v, now) {
         if (!v.paused) applyPlay(v, true);
-        if (Math.abs(posOf(v) - S.rs.pos) > pausedLimit(v)) applySeek(v, S.rs.pos);
+        if (!carried() && Math.abs(posOf(v) - S.rs.pos) > pausedLimit(v)) applySeek(v, S.rs.pos);
         const seq = S.rs.seq, at = S.rs.at;
         if (startTimer && startTimer.seq === seq && Math.abs(startTimer.at - at) < 1) return;
         if (startTimer) clearTimeout(startTimer.id);
@@ -345,10 +347,26 @@
     }
 
     const maxDiffNow = () => (inRoom() && S.room && S.room.maxDiff > 0 ? S.room.maxDiff : 0);
-    const catchingUp = () => !!(S.rs && S.rs.hold && S.rs.catchup && (S.rs.waiting || []).includes(S.you));
+    // where a room state puts the room at local time t
+    const expectedAt = (rs, t) => rs.paused || t <= rs.at ? rs.pos : rs.pos + (t - rs.at) / 1000 * (rs.rate || 1);
+    // only a skip or a new title moves the room: until then, a player in place keeps its own frame
+    const carried = () => !!(S.rs && positionedSeq === S.rs.seq);
+    // how far behind a player in place may stay through pauses and plays
+    const owedLimit = () => maxDiffNow() || jumpLimit();
+    // a hold waits for us while we're further behind than the room allows: catch up to it
+    const owesHold = () => { const v = getVideo(); return !!(v && maxDiffNow() > 0 && carried() && S.rs.pos - posOf(v) > maxDiffNow()); };
+    const catchingUp = () => !!(S.rs && S.rs.hold && (S.rs.waiting || []).includes(S.you) && (S.rs.catchup || owesHold()));
+    // paused by you while the room waits for you: only your catch-up stops
+    let catchupHalted = false;
     // play on faster up to where the room waits, then stop there
     function catchUpTo(v, target) {
         const t = posOf(v), gap = target - t, base = S.rs.rate || 1;
+        if (catchupHalted) {
+            catchupOff();
+            if (!v.paused) applyPlay(v, true);
+            setPace(1, gap, "you paused: everyone is waiting for you");
+            return;
+        }
         if (gap > 0.3) {
             if (v.paused) applyPlay(v, false);
             setRate(v, base * (gap > 1.5 ? 1.25 : 1.1)); nudged = { v, base };

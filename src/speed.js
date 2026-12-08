@@ -112,11 +112,12 @@
             return;
         }
         const roomPaused = !!(S.rs && S.rs.paused);
-        const pos = typeof o.pos === "number" ? o.pos : type === "seek" ? v.currentTime || 0
-            : type === "play" && roomPaused && S.rs && Math.abs(posOf(v) - S.rs.pos) < 1 ? S.rs.pos : posOf(v);
+        // a pause or play never moves the room: only a skip does
+        const pos = typeof o.pos === "number" ? o.pos : type === "seek" ? v.currentTime || 0 : S.rs ? expectedPos(now) : posOf(v);
         const rate = (S.rs && S.rs.rate) || 1;
         note("your", type, "at", fmt(pos), "→ sent to the room", isHost() ? "(as host)" : "");
         send({ t: type, pos, at: now, rate });
+        if (type === "seek") positionedSeq = null; // a skip moves the room: everyone is placed again
         S.rs = { paused: type === "pause" ? true : type === "play" ? false : roomPaused, pos, at: now, rate, seq: (S.rs && S.rs.seq) || 0 };
         const others = ((S.room && S.room.members) || []).some((m) => m.id !== S.you);
         const othersWatching = ((S.room && S.room.members) || []).some((m) => m.id !== S.you && m.inPlayer);
@@ -132,7 +133,9 @@
     // loaded and in place for the room's current state
     function inPlaceFor(v, now) {
         if (!v || !S.rs || !sameMedia() || betweenStreams(v) || atEnd(v) || !!v.paused !== !!S.rs.paused) return false;
-        if (Math.abs(posOf(v) - expectedPos(now)) > 1.0) return false;
+        const off = posOf(v) - expectedPos(now);
+        // behind by what the room allows, since it last moved: we start from here and catch up
+        if (Math.abs(off) > 1.0 && !(carried() && off < 0 && -off <= owedLimit())) return false;
         return !seekingOf(v) && readyOf(v) >= 3;
     }
 

@@ -98,6 +98,11 @@
             if (name === "paused") {
                 const type = val ? "pause" : "play";
                 if (waitLocked()) { pulseWait(); note("your", type, "does nothing: the room is waiting"); return undefined; }
+                if (catchingUp()) {
+                    catchupHalted = type === "pause";
+                    note(catchupHalted ? "you paused your catch-up: the room keeps waiting for you" : "you went on with your catch-up");
+                    return pass(action);
+                }
                 if (!canControl()) { note("your", type, "refused: only the host controls playback"); toast("Only the host controls playback", true); return undefined; }
                 const playing = !S.rs.paused || catchingUp();
                 if ((type === "play") === playing) return pass(action);

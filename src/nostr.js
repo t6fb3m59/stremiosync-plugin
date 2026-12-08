@@ -906,9 +906,12 @@
                 // alone, the room just waited for our own player: close what's left of the load
                 const solo = !((S.room && S.room.members) || []).some((x) => x.id !== S.you);
                 if (solo && m.action === "resume" && S.rs && S.rs.hold && !S.rs.catchup) settleAfterLoad();
+                // a pause, play, hold or resync leaves the room where it was: whoever was in place stays so
+                const keep = !!(carried() && m.action !== "media" && Math.abs(m.state.pos - expectedAt(S.rs, m.state.at)) < 0.5);
                 S.rs = m.state;
                 rsAt = ++arrivals;
                 if (Array.isArray(m.waiting)) S.rs.waiting = m.waiting;
+                if (keep) positionedSeq = m.state.seq;
                 if (wentOn) { positionedSeq = m.state.seq; note("the room went on without you: catching up from where you are"); }
                 note("room state:", m.action || "?", m.state.paused ? "paused" : "playing", "at", fmt(m.state.pos), m.by ? "by " + (m.byId === S.you ? "you" : "someone") : "");
                 const mine = m.byId === S.you;
