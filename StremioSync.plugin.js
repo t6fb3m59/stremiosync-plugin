@@ -2203,11 +2203,12 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         note("Stremio's player controller found: its commands go through the room's rules in a room");
     }
     const isController = (obj, fn) => !!obj && typeof obj.on === "function" && typeof fn === "function" && /setProp/.test(String(fn)) && /commandName|command/.test(String(fn));
-    let trapT = null;
+    // set while the player page is open and its controller not yet found
+    let disarmTrap = () => {};
     function armControllerTrap() {
         const P = Object.prototype;
         if (Object.getOwnPropertyDescriptor(P, "dispatch")) return;
-        const disarm = () => { clearTimeout(trapT); const d = Object.getOwnPropertyDescriptor(P, "dispatch"); if (d && d.set === trapSet) delete P.dispatch; };
+        const disarm = disarmTrap = () => { disarmTrap = () => {}; const d = Object.getOwnPropertyDescriptor(P, "dispatch"); if (d && d.set === trapSet) delete P.dispatch; };
         function trapSet(fn) {
             // the constructor's dispatch assignment lands here; only Stremio's controller gets wrapped
             Object.defineProperty(this, "dispatch", { configurable: true, writable: true, enumerable: true, value: fn });
@@ -2215,7 +2216,6 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             if (!inStremioCommand && isController(this, fn)) { disarm(); adoptController(this, fn); }
         }
         Object.defineProperty(P, "dispatch", { configurable: true, enumerable: false, get() { return undefined; }, set: trapSet });
-        trapT = setTimeout(disarm, 10000);
     }
     // a player that was already open: found through React's fiber
     function findController() {
@@ -2236,14 +2236,14 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         return null;
     }
     function syncController() {
-        if (!isPlayer()) { ctl = null; ctlDispatch = null; return; }
+        if (!isPlayer()) { ctl = null; ctlDispatch = null; disarmTrap(); return; }
         if (ctl) return;
         const c = findController();
         if (c) adoptController(c, c.dispatch);
     }
     window.addEventListener("hashchange", () => {
         ctl = null; ctlDispatch = null;
-        if (!isPlayer()) return;
+        if (!isPlayer()) { disarmTrap(); return; }
         // the next episode keeps the player open, and its controller
         const c = findController();
         if (c && c.dispatch && c.dispatch.__stremiosyncOrig) adoptController(c, c.dispatch);
@@ -2475,7 +2475,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 
     // from the player, go home first: opening a title page straight away can leave its sources loading forever
     let titleNav = 0;
-    const playerGone = () => !isPlayer() && !document.querySelector('[class*="player-container"]');
+    // Stremio's core has closed the player (or can't be read)
+    const playerGone = async () => { if (isPlayer()) return false; const p = await coreState("player"); return !(p && p.selected); };
     let following = null;
     function goToTitle(key, page, retry) {
         const nav = ++titleNav;
@@ -2498,10 +2499,9 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (!isPlayer() && !retry) { arrive(); return; }
         note(retry ? "reopening the title page" : "leaving the player first, then opening the title");
         location.hash = "/";
-        const since = Date.now();
-        const wait = () => {
+        const wait = async () => {
             if (nav !== titleNav) return;
-            if (playerGone() || Date.now() - since > 3000) { setTimeout(arrive, 150); return; }
+            if (await playerGone()) { arrive(); return; }
             setTimeout(wait, 100);
         };
         setTimeout(wait, 100);
@@ -3191,7 +3191,9 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (inPlace && S.rs && S.rs.hold && rdySent !== S.rs.seq) { rdySent = S.rs.seq; lastStatus = 0; note("loaded at", fmt(S.rs.pos), "→ told the room"); }
         // still picking a source for the room's title: the room keeps waiting for us
         const rk2 = S.room && S.room.media && S.room.media.key;
-        if (following && (following.key !== rk2 || mediaKey() === following.key || !(location.hash === "#/" || location.hash === "" || onTitlePage(following.key)) || Date.now() - following.since > 120000)) following = null;
+        // the trip ends when it gets there (the title page then counts on its own), or goes anywhere but on the way
+        if (following && onTitlePage(following.key)) following.arrived = true;
+        if (following && (following.key !== rk2 || mediaKey() === following.key || !(onTitlePage(following.key) || (!following.arrived && (location.hash === "#/" || location.hash === ""))))) following = null;
         if (cantOpen && cantOpen.key !== rk2) cantOpen = null; // judged again if the room comes back to it
         const pickingNow = !key && !!(rk2 && (onTitlePage(rk2) || opening === rk2 || (following && following.key === rk2))) && !(cantOpen && cantOpen.key === rk2);
         if (pickingNow !== lastPicking) { lastPicking = pickingNow; lastStatus = 0; }
