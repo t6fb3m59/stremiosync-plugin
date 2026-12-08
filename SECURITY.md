@@ -15,7 +15,7 @@ Report security issues as normal [GitHub issues](../../issues) on this repositor
 
 ## Threat model, in short
 
-- **Nostr rooms:** the room code is the encryption key (AES-256-GCM via HKDF-SHA256), so whoever has the code or an invite can join and read the room. Relays only see ciphertext, a random topic, per-room keys, event times and IP addresses. The host's plugin runs the room, so the other members see the host's room clock, and a malicious member could disrupt playback.
+- **Nostr rooms:** the room code is the encryption key (NIP-44 with a key from HKDF-SHA256), so whoever has the code or an invite can join and read the room. Relays only see ciphertext, a random topic, per-room keys, event times and IP addresses. The host's plugin runs the room, so the other members see the host's room clock, and a malicious member could disrupt playback.
 - **Server rooms:** encrypted in transit up to the server operator's TLS front, not end to end; the server sees names and titles in the clear, so its operator must be trusted. The server's own privacy model is in its [SECURITY.md](https://github.com/t6fb3m59/stremiosync-server/blob/main/SECURITY.md).
 - The plugin refuses unencrypted connections to anything but localhost.
 - Source fingerprints are HMAC-SHA256 keyed with the room code over the torrent hash, OpenSubtitles hash, or filename and size (64 bits). Someone with the room code can check a guess of which torrent the host plays; nobody else can, a server's operator included (the server never has the code).

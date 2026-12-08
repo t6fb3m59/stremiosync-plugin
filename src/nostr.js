@@ -6,7 +6,7 @@
         const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes
         const CODE_LEN = 16; // ~79 bits
         const MAX_MEMBERS = 24;
-        const PROTO_V = 1;
+        const PROTO_V = 2;
         const T = { // ms
             tick: 500, hello: 3000, join: 10000, relays: 10000,
             hostSilent: 6000, // host silence before the next in line takes over
@@ -22,34 +22,27 @@
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
         };
-        const enc = new TextEncoder(), dec = new TextDecoder();
+        const enc = new TextEncoder();
 
         const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
         const unhex = (s) => Uint8Array.from(String(s).match(/../g) || [], (x) => parseInt(x, 16));
-        const b64 = (b) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
-        const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
         // Nostr events (ids, BIP-340 signatures, checks) come from nostr-tools, on the audited @noble libraries
         const keyPair = (sk) => ({ sk, pub: getPublicKey(sk) });
         const makeEvent = (kp, topic, content) => finalizeEvent({ created_at: Math.floor(Date.now() / 1000), kind: KIND, tags: [["t", topic]], content }, kp.sk);
 
         // the code gives the key and topic; seed + topic give our per-room key
         async function roomKeys(code, seedHex) {
-            const hk = (info) => ({ name: "HKDF", hash: "SHA-256", salt: enc.encode("stremiosync/nostr/v1"), info: enc.encode(info) });
-            const base = await crypto.subtle.importKey("raw", enc.encode(code), "HKDF", false, ["deriveKey", "deriveBits"]);
-            const key = await crypto.subtle.deriveKey(hk("encryption"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+            const hk = (info) => ({ name: "HKDF", hash: "SHA-256", salt: enc.encode("stremiosync/nostr/v2"), info: enc.encode(info) });
+            const base = await crypto.subtle.importKey("raw", enc.encode(code), "HKDF", false, ["deriveBits"]);
+            const key = new Uint8Array(await crypto.subtle.deriveBits(hk("encryption"), base, 256));
             const topic = hex(new Uint8Array(await crypto.subtle.deriveBits(hk("topic"), base, 128)));
             const seed = await crypto.subtle.importKey("raw", unhex(seedHex), "HKDF", false, ["deriveBits"]);
             const kp = keyPair(new Uint8Array(await crypto.subtle.deriveBits(hk("member:" + topic), seed, 256)));
             return { code, key, topic, kp };
         }
-        async function seal(key, obj) {
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            return b64(iv) + "." + b64(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(obj)))));
-        }
-        async function unseal(key, s) {
-            const [iv, ct] = String(s).split(".").map(unb64);
-            return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct)));
-        }
+        // NIP-44 v2 (nostr-tools), with the room's key as the conversation key
+        const seal = (key, obj) => nip44.encrypt(JSON.stringify(obj), key);
+        const unseal = (key, s) => JSON.parse(nip44.decrypt(String(s), key));
 
         function newCode() {
             const out = [];
@@ -751,7 +744,7 @@
                 auth = h.auth; sentProof = true; expectSig = h.expect;
             }
             // the code never leaves the plugin: a new room gets its tag and keys, a join proves the code
-            const r = await Auth.room(sess.code), cn = Auth.nonce(), am = Auth.roomMessage(hi.nonce, cn);
+            const r = await Auth.room(sess.code), cn = Auth.nonce(), am = Auth.roomMessage(r, cn, hi.nonce);
             const room = sess.create ? { roomKeys: { tag: r.tag, stored: Auth.b64(r.stored), server: Auth.b64(r.sk) } }
                 : { room: r.tag, roomAuth: { nonce: cn, proof: Auth.b64(await Auth.proof(r.ck, am)) } };
             expectRoomSig = sess.create ? null : Auth.b64(await Auth.serverSig(r.sk, am));
