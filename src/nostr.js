@@ -26,61 +26,11 @@
 
         const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
         const unhex = (s) => Uint8Array.from(String(s).match(/../g) || [], (x) => parseInt(x, 16));
-        const concat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
         const b64 = (b) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
         const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-        const sha256 = async (b) => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
-
-        // BIP-340 Schnorr signatures (WebCrypto has no secp256k1)
-        const P = 2n ** 256n - 2n ** 32n - 977n;
-        const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-        const G = [0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n, 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n, 1n];
-        const mod = (a, m = P) => { const r = a % m; return r >= 0n ? r : r + m; };
-        const inv = (a) => { let r = 1n, b = mod(a), e = P - 2n; while (e > 0n) { if (e & 1n) r = r * b % P; b = b * b % P; e >>= 1n; } return r; };
-        function dbl([X, Y, Z]) { // Jacobian coordinates, a = 0
-            if (Y === 0n || Z === 0n) return [0n, 1n, 0n];
-            const YY = Y * Y % P, S = 4n * X * YY % P, M = 3n * X * X % P, X3 = mod(M * M - 2n * S);
-            return [X3, mod(M * (S - X3) - 8n * YY * YY), 2n * Y * Z % P];
-        }
-        function add(p, q) {
-            if (p[2] === 0n) return q;
-            if (q[2] === 0n) return p;
-            const [X1, Y1, Z1] = p, [X2, Y2, Z2] = q, Z1Z1 = Z1 * Z1 % P, Z2Z2 = Z2 * Z2 % P;
-            const U1 = X1 * Z2Z2 % P, U2 = X2 * Z1Z1 % P, S1 = Y1 * Z2 % P * Z2Z2 % P, S2 = Y2 * Z1 % P * Z1Z1 % P;
-            if (U1 === U2) return S1 === S2 ? dbl(p) : [0n, 1n, 0n];
-            const H = mod(U2 - U1), R = mod(S2 - S1), HH = H * H % P, HHH = H * HH % P, V = U1 * HH % P, X3 = mod(R * R - HHH - 2n * V);
-            return [X3, mod(R * (V - X3) - S1 * HHH), H * Z1 % P * Z2 % P];
-        }
-        function mulG(k) {
-            let r = [0n, 1n, 0n], q = G;
-            while (k > 0n) { if (k & 1n) r = add(r, q); q = dbl(q); k >>= 1n; }
-            const zi = inv(r[2]), zi2 = zi * zi % P;
-            return [r[0] * zi2 % P, r[1] * zi2 % P * zi % P];
-        }
-        const num = (b) => BigInt("0x" + (hex(b) || "0"));
-        const be32 = (n) => unhex(n.toString(16).padStart(64, "0"));
-        const tags = {};
-        async function tagged(tag, ...parts) { const t = tags[tag] || (tags[tag] = await sha256(enc.encode(tag))); return sha256(concat(t, t, ...parts)); }
-        function keyPair(sk) {
-            let d0 = num(sk);
-            if (d0 <= 0n || d0 >= N) d0 = mod(d0, N - 1n) + 1n;
-            const [x, y] = mulG(d0);
-            return { d: (y & 1n) ? N - d0 : d0, px: be32(x), pub: hex(be32(x)) };
-        }
-        async function sign(kp, msg, aux) {
-            const t = be32(kp.d ^ num(await tagged("BIP0340/aux", aux || crypto.getRandomValues(new Uint8Array(32)))));
-            const k0 = mod(num(await tagged("BIP0340/nonce", t, kp.px, msg)), N);
-            if (k0 === 0n) throw new Error("bad nonce");
-            const [rx, ry] = mulG(k0), k = (ry & 1n) ? N - k0 : k0;
-            const e = mod(num(await tagged("BIP0340/challenge", be32(rx), kp.px, msg)), N);
-            return hex(concat(be32(rx), be32(mod(k + e * kp.d, N))));
-        }
-        async function makeEvent(kp, topic, content) {
-            const ev = { pubkey: kp.pub, created_at: Math.floor(Date.now() / 1000), kind: KIND, tags: [["t", topic]], content };
-            ev.id = hex(await sha256(enc.encode(JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]))));
-            ev.sig = await sign(kp, unhex(ev.id));
-            return ev;
-        }
+        // Nostr events (ids, BIP-340 signatures, checks) come from nostr-tools, on the audited @noble libraries
+        const keyPair = (sk) => ({ sk, pub: getPublicKey(sk) });
+        const makeEvent = (kp, topic, content) => finalizeEvent({ created_at: Math.floor(Date.now() / 1000), kind: KIND, tags: [["t", topic]], content }, kp.sk);
 
         // the code gives the key and topic; seed + topic give our per-room key
         async function roomKeys(code, seedHex) {
@@ -559,6 +509,8 @@
             }
             async function onEvent(ev, via) {
                 if (closed || !keys || !ev || ev.pubkey === keys.kp.pub || seen.has(ev.id)) return;
+                // a relay could pass on anything: only events their key signed, so no one passes for someone else
+                if (ev.kind !== KIND || !verifyEvent(ev)) return;
                 seen.add(ev.id); seenOrder.push(ev.id);
                 firstBy[via] = (firstBy[via] || 0) + 1;
                 if (seenOrder.length > 3000) seen.delete(seenOrder.shift());
@@ -659,7 +611,7 @@
             return r;
         }
 
-        return { DEFAULT_RELAYS, T, newCode, normCode, validCode, showCode, validRelay, open, applyRoomDelta, _test: { keyPair, sign, hex, unhex, roomKeys, makeHub } };
+        return { DEFAULT_RELAYS, T, newCode, normCode, validCode, showCode, validRelay, open, applyRoomDelta, _test: { keyPair, makeEvent, hex, unhex, roomKeys, makeHub } };
     })();
     // (nostr:end)
 

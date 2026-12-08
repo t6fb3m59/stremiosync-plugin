@@ -6,5 +6,8 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "nostr-tools": "2.26.1"
   }
 }
