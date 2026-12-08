@@ -493,7 +493,6 @@
             maxLead: 300, startMargin: 30, defaultDelay: 60, // same as the server
             holdMax: 30000,
             holdPickMax: 300000, // while someone is still picking a source
-            followGrace: 4000,
             away: 6000,
         };
         const enc = new TextEncoder(), dec = new TextDecoder();
@@ -800,12 +799,12 @@
                 const sameSpot = !fresh && Math.abs(pos - expected(old, now)) < 1;
                 // members already loaded at this spot (by a status since the last jump) aren't waited for
                 const loadedHere = (m) => m.readySeq === old.seq || (m.driftSeq >= R.movedSeq && finite(m.drift) && Math.abs(m.drift) < 1 && !m.buf);
-                const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)))
+                // a new title also waits for whoever is following the room there
+                const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer || m.follow : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
-                const others = R.members.size > 1;
-                if (!waiting.length && !(fresh && others)) return false;
+                if (!waiting.length) return false;
                 R.state = { ...R.state, pos, at: now, paused: true, hold: true };
-                R.hold = { waiting, since: now, graceUntil: fresh && others ? now + T.followGrace : now, catchup: false };
+                R.hold = { waiting, since: now, catchup: false };
                 dirty = true;
                 return true;
             }
@@ -820,11 +819,11 @@
             function checkHold(now) {
                 if (!R.hold) return;
                 const before = R.hold.waiting.length;
-                R.hold.waiting = R.hold.waiting.filter((id) => { const m = R.members.get(id); return !!(m && (m.inPlayer || m.picking) && !m.cant && m.readySeq !== R.state.seq); });
+                R.hold.waiting = R.hold.waiting.filter((id) => { const m = R.members.get(id); return !!(m && (m.inPlayer || m.picking || m.follow) && !m.cant && m.readySeq !== R.state.seq); });
                 if (R.hold.waiting.length !== before) dirty = true;
                 const picking = R.hold.waiting.some((id) => { const m = R.members.get(id); return !!(m && m.picking); });
                 const limit = R.hold.catchup ? Infinity : picking ? T.holdPickMax : T.holdMax;
-                if ((!R.hold.waiting.length && now >= R.hold.graceUntil) || now - R.hold.since > limit) release(now);
+                if (!R.hold.waiting.length || now - R.hold.since > limit) release(now);
             }
             // "max time difference": wait for anyone too far behind
             function checkDiff(pub, name, at, now) {
@@ -836,7 +835,7 @@
                 const waiting = [...R.members.values()].filter((m) => m.watching && finite(m.drift) && m.drift < -R.maxDiff && !R.excused.includes(m.id))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
                 R.state = { ...R.state, pos: clampPos(expected(R.state, now)), at: now, paused: true, hold: true, catchup: true, seq: R.state.seq + 1 };
-                R.hold = { waiting, since: now, graceUntil: now, catchup: true };
+                R.hold = { waiting, since: now, catchup: true };
                 dirty = true;
                 emit(null, stateMsg("catchup", name, now));
             }
@@ -922,7 +921,7 @@
                     case "status":
                         clockCheck(pub, m.c, now);
                         if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
-                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.paused = !!m.paused; mem.buf = !!m.buf;
+                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.follow = !!m.follow; mem.paused = !!m.paused; mem.buf = !!m.buf;
                         // at the end of their title a player may report 0: finished isn't behind
                         const finished = mem.dur > 0 && expected(R.state, at) >= mem.dur - 10;
                         mem.drift = m.inPlayer && mem.key && mem.key === R.media.key && finite(m.pos) && !finished ? clampPos(m.pos) - expected(R.state, at) : undefined;
@@ -2199,7 +2198,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             });
         } catch (e) { return null; }
     }
-    let opening = null;
+    let opening = null, lastFollow = false;
     function openTitle(key) {
         const page = titlePage(key);
         if (!page || opening === key) return; // one at a time: a second would pull you off what the first opened
@@ -2979,9 +2978,12 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         const rk2 = S.room && S.room.media && S.room.media.key;
         if (following && (following.key !== rk2 || mediaKey() === following.key || !(location.hash === "#/" || location.hash === "" || onTitlePage(following.key)) || Date.now() - following.since > 120000)) following = null;
         if (cantOpen && cantOpen.key !== rk2) cantOpen = null; // judged again if the room comes back to it
-        const pickingNow = !key && !!(rk2 && (onTitlePage(rk2) || (following && following.key === rk2))) && !(cantOpen && cantOpen.key === rk2);
+        const pickingNow = !key && !!(rk2 && (onTitlePage(rk2) || opening === rk2 || (following && following.key === rk2))) && !(cantOpen && cantOpen.key === rk2);
         if (pickingNow !== lastPicking) { lastPicking = pickingNow; lastStatus = 0; }
         const cantNow = !!(cantOpen && cantOpen.key === rk2);
+        // we open what the host plays, so a new title waits for us (not one without a page to open)
+        const followNow = settings.autoFollow && !isHost() && !(rk2 && !titlePage(rk2));
+        if (followNow !== lastFollow) { lastFollow = followNow; lastStatus = 0; }
         // an add-on installed since: the title can be opened after all
         if (cantNow && cantOpen.byAddons && Date.now() - cantOpen.checked > 5000) {
             const c = cantOpen; c.checked = Date.now();
@@ -3001,6 +3003,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
                 rdy: inPlace ? S.rs.seq : undefined,
                 pick: pickingNow,
                 cant: cantNow || undefined,
+                follow: followNow || undefined,
             });
         }
     }
