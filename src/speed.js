@@ -165,12 +165,12 @@
         if (!inRoom() || !S.room) { syncWaitCard(); if (v) last = { time: v.currentTime, paused: v.paused, wall: now }; return; }
         if (v) hook(v);
 
-        // a host's new title is announced once it has started where Stremio put it
+        // a host's new title is announced once it has started where Stremio put it, with its file's fingerprints
         if (v && key && isHost() && !vis.joined && !vis.settled) {
-            if (hostStartReady(v, vis)) {
+            if (hostStartReady(v, vis) && mySrc.key === key && mySrc.prints) {
                 vis.settled = true; sentKey = key;
                 note("your new title started at", fmt(v.currentTime || 0), v.paused ? "(paused)" : "(playing)", "→ the room starts from there");
-                const media = { key, title: mediaTitle(), src: mySrc.key === key && mySrc.prints ? mySrc.prints : [] };
+                const media = { key, title: mediaTitle(), src: mySrc.prints };
                 sentSrc = media.src.join();
                 const held = !!(load && load.key === key && load.holdStart);
                 send({ t: "media", ...media, pos: v.currentTime || 0, paused: held ? false : !!v.paused, at: rt });
