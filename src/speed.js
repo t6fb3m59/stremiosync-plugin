@@ -64,7 +64,8 @@
             toast("Only the host sets the speed", true);
             return keep;
         }
-        const now = Clock.mono(), pos = v ? posOf(v) : expectedPos(now);
+        // the room's position, not ours: a speed change never moves anyone
+        const now = Clock.mono(), pos = expectedPos(now);
         note("your player: speed", x + "x → sent to the room");
         send({ t: "rate", pos, at: now, rate: x });
         // adopt it now; the room confirms shortly
