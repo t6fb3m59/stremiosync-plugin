@@ -2,7 +2,7 @@
     // the host's plugin runs the room; events are encrypted and ephemeral
     const Nostr = (function () {
         const KIND = 20690;
-        const DEFAULT_RELAYS = ["wss://nostr.mom", "wss://nos.lol", "wss://relay.snort.social", "wss://relay.primal.net"];
+        const DEFAULT_RELAYS = ["wss://nostr.mom", "wss://nos.lol", "wss://relay.snort.social", "wss://relay.ditto.pub", "wss://yabu.me"];
         const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes
         const CODE_LEN = 16; // ~79 bits
         const MAX_MEMBERS = 24;
@@ -21,6 +21,7 @@
             holdMax: 30000,
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
+            maxAge: 300, // seconds: older events are dropped as replays; clocks can be this far apart
         };
         const enc = new TextEncoder();
 
@@ -89,7 +90,7 @@
                 r.ws = ws;
                 ws.onopen = () => {
                     r.up = true; r.wait = 1000;
-                    ws.send(JSON.stringify(["REQ", "ss", { kinds: [KIND], "#t": [topic], since: Math.floor(Date.now() / 1000) - 10 }]));
+                    ws.send(JSON.stringify(["REQ", "ss", { kinds: [KIND], "#t": [topic], since: Math.floor(Date.now() / 1000) - T.maxAge }]));
                     onCount(upCount());
                 };
                 ws.onmessage = (m) => {
@@ -443,6 +444,7 @@
             let closed = false, pl = null, keys = null, hub = null, hubPub = null, epoch = 0, lastHubAt = 0;
             let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0;
             const started = Clock.mono(), seen = new Set(), seenOrder = [], firstBy = {};
+            let stale = 0;
             let named = null;
             const relays = (sess.relays && sess.relays.filter(validRelay).length ? sess.relays.filter(validRelay) : DEFAULT_RELAYS).slice(0, 6);
             const later = (fn) => Promise.resolve().then(fn); // loopback without re-entrancy
@@ -510,6 +512,12 @@
                 let p;
                 try { p = await unseal(keys.key, ev.content); } catch (e) { return; }
                 if (closed || !p || typeof p !== "object" || !p.m) return;
+                // only a lower bound: a replay can't be dated ahead
+                const age = Math.floor(Date.now() / 1000) - ev.created_at;
+                if (!(age <= T.maxAge)) {
+                    if (++stale === 3) toast("Messages from the room arrive " + Math.round(age / 60) + " minutes old: a clock is off, yours or another member's. Set the clock to update automatically.", true);
+                    return;
+                }
                 if (p.k === "c") {
                     if (hub && hub.handle(ev.pubkey, p.m, Clock.mono()) === "handoff") stepDown();
                     return;

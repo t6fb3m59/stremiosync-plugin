@@ -80,7 +80,7 @@ An invite is a token of letters and digits. It carries no server password.
 
 **Token.** One number, written in base62 (`0-9A-Z a-z`, most significant first), built as `kind + 8 × (code + 31^16 × address)`:
 
-- `kind` (0–7): `0` a Nostr room on the public relays `wss://nostr.mom`, `wss://nos.lol`, `wss://relay.snort.social`, `wss://relay.primal.net` (fixed: kind 0 keeps meaning this list if the plugin's defaults change); `1` a Nostr room on its own relays; `2` a server at `wss://`; `3` a server at `ws://` (localhost only). `4`–`7` are unused and read as no invite.
+- `kind` (0–7): `0` a Nostr room on the public relays `wss://nostr.mom`, `wss://nos.lol`, `wss://relay.snort.social`, `wss://relay.ditto.pub`, `wss://yabu.me` (fixed: kind 0 keeps meaning this list if the plugin's defaults change); `1` a Nostr room on its own relays; `2` a server at `wss://`; `3` a server at `ws://` (localhost only). `4`–`7` are unused and read as no invite.
 - `code`: the 16-character room code, as base-31 digits over `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, first character least significant.
 - `address`: empty for kind 0, otherwise the text after `wss://` or `ws://` (a server's `/ws` path left out; for kind 1 the relays joined by a separator), in bijective base 41 over `abcdefghijklmnopqrstuvwxyz0123456789.-:/` plus the separator (digits 1–41), first character least significant, so its length needs no field.
 
@@ -123,7 +123,7 @@ Wrong codes count against the guess limits (`busy`); members coming back to thei
 
 The same messages as above, carried over Nostr instead of a WebSocket to a server. The host's plugin acts as the server, with its own monotonic clock as the room's clock.
 
-- **Event:** kind `20690`, tags `[["t", <topic>]]`, signed as Nostr requires ([NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md); events with a bad signature are dropped), `content` = a JSON envelope encrypted with [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) version 2, with the room's key as the conversation key. Subscribe with `{"kinds":[20690], "#t":[<topic>]}`.
+- **Event:** kind `20690`, tags `[["t", <topic>]]`, signed as Nostr requires ([NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md); events with a bad signature are dropped), `content` = a JSON envelope encrypted with [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) version 2, with the room's key as the conversation key. Subscribe with `{"kinds":[20690], "#t":[<topic>], "since": <now - 300>}`. Events created more than 5 minutes ago are dropped, so recorded ones can't be played back later; there is no limit ahead, since a replay can't be dated later than it was signed. The window is wide because members' clocks can be apart (relays add their own limits: strfry drops these events after 60 s, and most relays refuse ones dated over 15 minutes ahead).
 - **Keys:** from the room code (ASCII, no dashes) with HKDF-SHA256, salt `stremiosync/nostr/v2`: info `encryption` → the 32-byte room key, info `topic` → 16 bytes, hex = the topic. Member signing key: HKDF over a private 32-byte seed, info `member:<topic>`.
 - **Envelope:** `{"k":"c","m":<client message>}` from members to the host; `{"k":"h","e":<epoch>,"to":<pubkey>?,"m":<server message>}` from the host (`to` = only for that member).
 - **Identity:** a member's id (in `welcome.you`, `room.members[].id`, `hostId`, `promote`) is their Nostr public key for that room. `hello` has no `id` or `passKey`.

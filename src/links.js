@@ -27,7 +27,7 @@
         const CODE = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
         const CH = "abcdefghijklmnopqrstuvwxyz0123456789.-:/", SEP = CH.length, BASE = BigInt(SEP + 1);
         // kind 0 always means this list, whatever the defaults become
-        const RELAYS_V1 = ["wss://nostr.mom", "wss://nos.lol", "wss://relay.snort.social", "wss://relay.primal.net"];
+        const RELAYS_V1 = ["wss://nostr.mom", "wss://nos.lol", "wss://relay.snort.social", "wss://relay.ditto.pub", "wss://yabu.me"];
         const KINDS = 8n, PUBLIC = 0n, RELAYS = 1n, WSS = 2n, WS = 3n;
         const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
         function pack(sess, code) {
