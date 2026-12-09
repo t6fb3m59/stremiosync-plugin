@@ -29,10 +29,22 @@ export function lines(path) {
     return out;
 }
 
-// a module's source with its assets filled in
+// add-ons' notice videos: every entry needs its SHA-256, length and size; other fields are kept for later
+export function noticeVideos(path) {
+    const list = JSON.parse(read(path));
+    for (const v of list) {
+        if (!/^[0-9a-f]{64}$/.test(v.sha256) || !(v.seconds > 0) || !Number.isInteger(v.bytes) || v.bytes <= 0)
+            throw new Error(`${path}: needs sha256, seconds and bytes: ${JSON.stringify(v)}`);
+    }
+    return list;
+}
+
+// a module's source with its assets filled in; INCLUDE_JSON takes only the fields named
 export function source(name) {
     return read(`src/${name}.js`).replace(/INCLUDE_LINES\("([^"]+)"\)/g, (_, path) =>
-        "[\n" + lines(path).map((l) => "        " + JSON.stringify(l) + ",").join("\n") + "\n    ]");
+        "[\n" + lines(path).map((l) => "        " + JSON.stringify(l) + ",").join("\n") + "\n    ]")
+        .replace(/INCLUDE_JSON\("([^"]+)", "([^"]+)"\)/g, (_, path, fields) =>
+            JSON.stringify(noticeVideos(path).map((v) => fields.split(" ").map((f) => v[f]))));
 }
 
 // all modules in one function, as written (unit tests take parts of it); src/imports.js stays out

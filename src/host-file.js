@@ -332,13 +332,14 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     }, 500);
     const mediaTitle = () => playerTitle.slice(0, 120);
 
-    // add-ons' notice videos (debrid still downloading, a limit, an error), known by exact size and length
+    // add-ons' notice videos (debrid still downloading, a limit, an error), known by exact size and length.
+    // Not by hash: size and length are cheap to get, a hash means fetching the file
     const NOTICE_VIDEOS = new Map();
-    for (const l of INCLUDE_LINES("assets/notice-videos.txt")) {
-        const [bytes, dur] = l.split(" ").map(Number);
-        NOTICE_VIDEOS.set(bytes, (NOTICE_VIDEOS.get(bytes) || []).concat(dur));
-    }
-    // the open file as mpv has it; the web player can't tell its size
+    for (const [bytes, dur] of INCLUDE_JSON("assets/notice-videos.json", "bytes seconds")) NOTICE_VIDEOS.set(bytes, (NOTICE_VIDEOS.get(bytes) || []).concat(dur));
+    const NOTICE_LENGTHS = [...new Set([].concat(...NOTICE_VIDEOS.values()))];
+    const noticeLength = (dur) => NOTICE_LENGTHS.some((d) => Math.abs(d - dur) < 0.05);
+    const onList = (bytes, dur) => (NOTICE_VIDEOS.get(bytes) || []).some((d) => Math.abs(d - dur) < 0.05);
+    // the open file as mpv has it
     function openFile(v) {
         const api = v && v.id === BRIDGE ? mpvAPI() : null;
         if (!api) return null;
@@ -346,13 +347,43 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         try { bytes = Number(api.getProperty("file-size")); dur = Number(api.getProperty("duration")); } catch (e) { /* nothing open */ }
         return { bytes: bytes > 0 ? bytes : null, dur: dur > 0 ? Math.round(dur * 1000) / 1000 : null };
     }
-    // true, false, or null while mpv is still opening the file
+    // the web player can't see a file's size: Stremio's streaming server asks the add-on for one byte of it.
+    // Only for files as long as a notice video, once per stream, and given up on after 2 s
+    const webSizes = new Map(); // stream + length -> bytes, 0 (unknown), or null (asking)
+    async function askSize(seg) {
+        const st = await decodeStream(seg);
+        let u = null;
+        try { u = st && typeof st.url === "string" ? new URL(st.url) : null; } catch (e) { /* not a link */ }
+        if (!u || u.protocol !== "https:") return 0; // the proxy only reaches https
+        const ctx = await coreState("ctx");
+        const set = ctx && ctx.profile && ctx.profile.settings;
+        const base = String((set && set.streamingServerUrl) || "http://127.0.0.1:11470/").replace(/\/*$/, "/");
+        const ac = new AbortController(), t = setTimeout(() => ac.abort(), 2000);
+        try {
+            const r = await fetch(base + "proxy/d=" + encodeURIComponent(u.origin) + u.pathname + u.search, { headers: { Range: "bytes=0-0" }, signal: ac.signal });
+            const m = /\/(\d+)\s*$/.exec(r.headers.get("content-range") || "");
+            return m ? Number(m[1]) : r.status === 200 ? Number(r.headers.get("content-length")) || 0 : 0;
+        } catch (e) { return 0; } finally { clearTimeout(t); ac.abort(); } // the abort also stops a whole file sent anyway
+    }
+    // an add-on's notice video playing: true, false, or null while it can't be told yet
     function noticeVideo(v) {
         if (!v || !isPlayer()) return false;
         const f = openFile(v);
-        if (!f) return false;
-        if (!f.dur) return null;
-        return !!f.bytes && (NOTICE_VIDEOS.get(f.bytes) || []).some((d) => Math.abs(d - f.dur) < 0.5);
+        if (f) {
+            if (!f.dur) return null;
+            return !!f.bytes && onList(f.bytes, f.dur);
+        }
+        const dur = v.duration;
+        if (!(dur > 0 && isFinite(dur))) return null;
+        if (!noticeLength(dur)) return false;
+        const seg = streamSeg(location.hash), id = seg + "|" + dur;
+        if (!webSizes.has(id)) {
+            if (webSizes.size > 20) webSizes.clear();
+            webSizes.set(id, null);
+            askSize(seg).then((n) => webSizes.set(id, n), () => webSizes.set(id, 0));
+        }
+        const n = webSizes.get(id);
+        return n === null ? null : n > 0 && onList(n, dur);
     }
     function fmt(sec) {
         sec = Math.max(0, Math.floor(sec || 0));
