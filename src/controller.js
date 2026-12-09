@@ -51,17 +51,19 @@
     }
     function syncController() {
         if (!isPlayer()) { ctl = null; ctlDispatch = null; disarmTrap(); return; }
-        if (ctl) return;
+        // the controller React holds for the player is the one: the trap can catch an inner player built by a load
+        // before the controller itself was caught, which dies when Stremio loads again
         const c = findController();
-        if (c) adoptController(c, c.dispatch);
+        if (c && c !== ctl) { disarmTrap(); adoptController(c, c.dispatch); }
     }
     window.addEventListener("hashchange", () => {
         ctl = null; ctlDispatch = null;
         if (!isPlayer()) { disarmTrap(); return; }
-        // the next episode keeps the player open, and its controller
+        // the next episode keeps the player open, and its controller; another title mounts a new player, while the old
+        // one is still on the page here: the trap catches the new controller as it's built, before its first load
         const c = findController();
         if (c && c.dispatch && c.dispatch.__stremiosyncOrig) adoptController(c, c.dispatch);
-        else armControllerTrap();
+        armControllerTrap();
     });
     if (isPlayer()) setTimeout(syncController, 0);
     // our own command, through Stremio so its controls stay in step. false: no controller
@@ -74,8 +76,9 @@
     const roomGate = () => inRoom() && !!S.rs && sameMedia();
     function gateCommand(self, action, options, orig) {
         let called = false;
-        const pass = (a) => { called = true; inStremioCommand = true; try { return orig.call(self, a, options); } finally { inStremioCommand = false; } };
-        if (ourCommand || !action || typeof action !== "object") return pass(action);
+        const pass = (a) => { called = true; const was = inStremioCommand; inStremioCommand = true; try { return orig.call(self, a, options); } finally { inStremioCommand = was; } };
+        // already through the room's rules: the controller handing it to its inner player
+        if (ourCommand || inStremioCommand || !action || typeof action !== "object") return pass(action);
         try {
             if (action.type === "command" && action.commandName === "load") { loadedAt = Date.now(); return pass(startCommand(action)); }
             if (action.type !== "setProp") return pass(action);
