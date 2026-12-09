@@ -68,7 +68,7 @@
     function stremioCommand(propName, propValue) {
         if (!ctlActive() || !ctlDispatch) return false;
         ourCommand = true;
-        try { ctlDispatch.call(ctl, { type: "setProp", propName, propValue }); } catch (e) { log("command", e); } finally { ourCommand = false; }
+        try { ctlDispatch.call(ctl, { type: "setProp", propName, propValue }); } catch (e) { log.error("a player command failed:", e); } finally { ourCommand = false; }
         return true;
     }
     const roomGate = () => inRoom() && !!S.rs && sameMedia();
@@ -120,7 +120,7 @@
             return pass(action);
         } catch (e) {
             if (called) throw e; // Stremio's own error: never run its command twice
-            log("gate", e); return pass(action);
+            log.error("couldn't check a player action, letting it through:", e); return pass(action);
         }
     }
     // in a room, the load starts at the room's position and play state

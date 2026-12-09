@@ -24,7 +24,7 @@
 
 Public Nostr relays limit how often anyone may send. A VPN (whose exit address many strangers share) and big rooms make hitting those limits much more likely. When it happens, play, pause and seeks arrive late or not at all, the waiting card stays up longer than it should, members show as away, or another member takes over hosting.
 
-**Checking for it.** Start Stremio Enhanced with `--devtools`, open the Console and type `StremioSync` in its filter box. Lines like these mean a relay is refusing you:
+**Checking for it.** Set **Console log** in the plugin's settings to "What it does", start Stremio Enhanced with `--devtools`, open the Console and type `StremioSync` in its filter box. Lines like these mean a relay is refusing you:
 
 ```
 [StremioSync] relay wss://nos.lol asks us to send less often: skipping it for 4 s (rate-limited: …)
@@ -41,4 +41,4 @@ The first is normal now and then: the plugin skips that relay for a moment (2 s,
 2. Use relays that don't limit you, or your own (add them under **Servers** in the plugin's settings: `wss://` relays, separated by commas or spaces).
 3. For big rooms or a VPN you can't change: use a [StremioSync server](https://github.com/t6fb3m59/stremiosync-server), which has no rate limits.
 
-**Collecting details for a bug report.** In Stremio Enhanced, open dev tools (start it with `--devtools`) and run `StremioSyncDebug()` in the console. Include its output, and for server rooms the server's logs (`docker compose logs stremiosync` / `kubectl logs`; they contain no names or addresses).
+**Collecting details for a bug report.** Set **Console log** in the plugin's settings to "Everything (for troubleshooting)", open dev tools (start Stremio Enhanced with `--devtools`), reproduce the problem and run `StremioSyncDebug()` in the console. Include its output and the `[StremioSync]` lines, and for server rooms the server's logs (`docker compose logs stremiosync` / `kubectl logs`; they contain no names or addresses).

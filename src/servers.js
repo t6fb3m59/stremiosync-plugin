@@ -97,7 +97,7 @@
         const pw = input.value;
         input.value = "";
         if (!pw) return;
-        setPassword(input.dataset.ssvPass, pw).then((r) => note("password for", input.dataset.label + ":", r.state), (e) => { log("couldn't check the password", e); retestServer(input.dataset.ssvPass); });
+        setPassword(input.dataset.ssvPass, pw).then((r) => note("password for", input.dataset.label + ":", r.state), (e) => { log.warn("couldn't check the password:", e); retestServer(input.dataset.ssvPass); });
     }
     function addTyped(box) {
         const el = box.querySelector("[data-ssv-new]"), v = el ? el.value.trim() : "";

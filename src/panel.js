@@ -235,7 +235,7 @@
         if (!inv) { toast("That invite link isn't complete", true); return; }
         const s = S.session;
         if (s && s.code === inv.code && (inv.nostr ? s.nostr && [...s.relays].sort().join() === [...inv.relays].sort().join() : s.url === inv.url)) { toast("You're already in this room"); return; }
-        log("joining from an invite link");
+        log.info("joining from an invite link");
         toast("Joining the room from the invite");
         useInvite(text);
     }
@@ -358,13 +358,13 @@
         // reload: rejoin within a minute; fresh start: only if "Leave the room when Stremio closes" is off
         const maxAge = fresh ? (settings.leaveOnClose ? -1 : 6 * 3600 * 1000) : 60000;
         if (a && (a.url || a.nostr) && a.code && Date.now() - a.at < maxAge) {
-            log("rejoining room " + a.code + (fresh ? " after restart" : " after reload"));
+            log.info("rejoining the room after " + (fresh ? "a restart" : "a reload"));
             if (a.nostr) startSession(Object.assign(nostrSession(a.code, a.relays), { snap: a.snap || null }));
             else startSession({ url: a.url, label: a.label, code: a.code, slot: a.slot });
         } else if (a) { settings.active = null; save(); }
         joinFromLink();
         window.addEventListener("hashchange", joinFromLink);
-        log("loaded");
+        log.info("loaded");
     }
     // run StremioSyncDebug() in the dev tools console
     window.StremioSyncDebug = () => ({

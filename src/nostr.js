@@ -75,7 +75,7 @@
                     if (now - p.at > T.resendFor) {
                         pending.delete(id);
                         if (p.silent) unconfirmed++;
-                        else { lost++; log("a room message couldn't be delivered: the relays kept refusing it for " + T.resendFor / 1000 + " s"); }
+                        else { lost++; log.warn("a room message couldn't be delivered: the relays kept refusing it for " + T.resendFor / 1000 + " s"); }
                         continue;
                     }
                     if (p.out.size) continue; // out, no answer yet
@@ -110,12 +110,12 @@
                             limitedAt = Date.now();
                             if (Date.now() >= r.pauseUntil) {
                                 r.pauseUntil = Date.now() + r.pauseMs;
-                                log("relay " + r.url + " asks us to send less often: skipping it for " + r.pauseMs / 1000 + " s (" + why + ")");
+                                log.info("relay " + r.url + " asks us to send less often: skipping it for " + r.pauseMs / 1000 + " s (" + why + ")");
                                 r.pauseMs = Math.min(r.pauseMs * 2, 60000);
                             }
                         } else if (/^duplicate:/i.test(why)) { /* already has it */ }
-                        else if (++r.rejects >= 5) { r.dead = true; log("relay " + r.url + " keeps refusing our events: " + why); ws.close(); }
-                    } else if (a[0] === "CLOSED") { r.dead = true; log("relay " + r.url + " closed our subscription: " + a[2]); ws.close(); }
+                        else if (++r.rejects >= 5) { r.dead = true; log.warn("relay " + r.url + " keeps refusing our events: " + why); ws.close(); }
+                    } else if (a[0] === "CLOSED") { r.dead = true; log.warn("relay " + r.url + " closed our subscription: " + a[2]); ws.close(); }
                 };
                 ws.onerror = () => { /* onclose follows */ };
                 ws.onclose = () => {
@@ -476,7 +476,7 @@
                 kinds.push([now, (payload.m && payload.m.t) || "?"]);
                 while (kinds.length && now - kinds[0][0] > 60000) kinds.shift();
                 const wide = !(payload.m && ROUTINE.test(payload.m.t));
-                try { pl.publish(await makeEvent(keys.kp, keys.topic, await seal(keys.key, payload)), wide, wide ? replaces(payload) : null); } catch (e) { log("publish failed", e); }
+                try { pl.publish(await makeEvent(keys.kp, keys.topic, await seal(keys.key, payload)), wide, wide ? replaces(payload) : null); } catch (e) { log.error("couldn't send a room message:", e); }
             }
             function hubOut(to, m) {
                 if (to === null || to === keys.kp.pub) later(() => deliver(m));
@@ -504,12 +504,12 @@
                 hub = makeHub(keys.code, keys.kp.pub, snap || h.snapshot() || {}, hubOut);
                 hubPub = keys.kp.pub; epoch = e; lastHubAt = Clock.mono(); welcomed = false;
                 h.resetClock(true);
-                log("hosting room " + showCode(keys.code) + " on Nostr (epoch " + e + ")");
+                log.info("hosting the room on Nostr (epoch " + e + ")");
                 if (greet) sayHello();
             }
             function stepDown() { hub = null; hubPub = null; lastHubAt = Clock.mono(); }
             function follow(pub, e) {
-                if (hub) log("another member is hosting now");
+                if (hub) log.info("another member is hosting the room now");
                 hub = null; hubPub = pub; epoch = e; welcomed = false;
                 h.resetClock();
                 sayHello();

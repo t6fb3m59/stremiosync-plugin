@@ -18,8 +18,10 @@
         maxDiff: "5", // seconds; "0" = off
         showGap: "always", // "always", "catchup" or "never"
         catchupAt: "1", // seconds
-        jumpBehind: "0" // seconds; "0" = never
+        jumpBehind: "0", // seconds; "0" = never
+        logLevel: "warn" // "warn", "info" or "debug"
     }, safeParse(localStorage.getItem(STORE_KEY)));
+    applyLogLevel();
     delete settings.lastCode; // older versions kept the last room code across restarts
     if (settings.nameAuto === undefined) settings.nameAuto = true;
     if (!settings.name || (settings.nameAuto && settings.profileName)) settings.name = defaultName();

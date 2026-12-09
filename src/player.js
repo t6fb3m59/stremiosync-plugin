@@ -100,7 +100,7 @@
     function shellMpv() {
         if (!mpvShell && window.ipc && typeof window.ipc.postMessage === "function" && typeof window.ipc.addEventListener === "function") {
             mpvShell = new MpvShellVideo(window.ipc);
-            log("built-in mpv detected: controlling it through the shell transport");
+            log.info("built-in mpv detected: controlling it through the shell transport");
         }
         return mpvShell;
     }

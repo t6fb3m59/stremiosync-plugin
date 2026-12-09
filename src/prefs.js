@@ -35,6 +35,9 @@
             options: [{ label: "In Stremio's bars", value: "bars" }, { label: "Floating (drag to move)", value: "floating" }] },
         { key: "idleLook", type: "select", label: "Floating button while Stremio hides its controls", def: "transparent",
             options: [{ label: "Fade out", value: "transparent" }, { label: "Hide", value: "invisible" }] },
+        { key: "logLevel", type: "select", label: "Console log", def: "warn",
+            options: [{ label: "Problems only", value: "warn" }, { label: "What it does", value: "info" }, { label: "Everything (for troubleshooting)", value: "debug" }],
+            description: "How much StremioSync writes to the developer tools console. Errors always show. Never includes room codes, invites or passwords." },
     ];
     const seAPI = (typeof StremioEnhancedAPI !== "undefined" && StremioEnhancedAPI && typeof StremioEnhancedAPI.registerSettings === "function") ? StremioEnhancedAPI : null;
     let prefsInPanel = !seAPI;
@@ -52,6 +55,7 @@
             if (v !== undefined && settings[p.key] !== v) { settings[p.key] = v; changed = true; }
         }
         if (!changed) return;
+        applyLogLevel();
         if (settings.server) addServer(settings.server);
         save();
         redrawServers();
@@ -78,7 +82,7 @@
             }));
         } catch (e) {
             // already registered after a reload
-            if (!/already/i.test(String((e && e.message) || e))) { log("plugin settings page unavailable:", e); prefsInPanel = true; lastView = ""; render(); return; }
+            if (!/already/i.test(String((e && e.message) || e))) { log.warn("Stremio Enhanced's settings page is unavailable, settings are in the menu instead:", e); prefsInPanel = true; lastView = ""; render(); return; }
         }
         try {
             const values = {};
@@ -90,6 +94,6 @@
             }
             applyPrefs(values);
             if (typeof seAPI.onSettingsSaved === "function") seAPI.onSettingsSaved((all) => applyPrefs(all || {}));
-        } catch (e) { log("couldn't read the plugin settings:", e); }
+        } catch (e) { log.warn("couldn't read the plugin settings:", e); }
     }
 
