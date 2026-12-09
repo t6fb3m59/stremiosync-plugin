@@ -90,10 +90,15 @@
         const now = Date.now();
         const recent = ourRates.filter(o => now - o.at < 1500);
         if (!recent.length) return;
+        // only Stremio's toasts: its speed menu says "1x" too
+        const TOAST = '[class*="toast-item-container-"]';
         for (const m of muts) for (const n of m.addedNodes) {
-            if (n.nodeType !== 1 || (n.closest && n.closest("#stremiosync-root"))) continue;
-            const text = (n.textContent || "").trim();
-            if (text && text.length < 120 && SPEED_WORDS.test(text) && recent.some(o => o.re.test(text))) n.style.setProperty("display", "none", "important");
+            if (n.nodeType !== 1) continue;
+            const up = n.closest(TOAST);
+            for (const t of up ? [up] : n.querySelectorAll(TOAST)) {
+                const text = (t.textContent || "").trim();
+                if (text && text.length < 120 && SPEED_WORDS.test(text) && recent.some(o => o.re.test(text))) t.style.setProperty("display", "none", "important");
+            }
         }
     }).observe(document.documentElement, { childList: true, subtree: true });
 
