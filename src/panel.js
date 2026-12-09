@@ -380,7 +380,7 @@
         transport: viaNostr() ? "nostr" : S.session ? "server" : null, cantOpen: cantOpen ? cantOpen.key : null, hostingNostr: !!(nl && nl.hosting()), relays: nl ? nl.relays() : null,
         mode: S.room && S.room.mode, roomKey: S.room && S.room.media && S.room.media.key, roomTitle: S.room && S.room.media && S.room.media.title, myKey: curKey,
         sameMedia: sameMedia(), gap: +measuredGap().toFixed(2), rs: S.rs, source: { mine: mySrc.prints, host: S.room && S.room.media && S.room.media.src, sameFile: sameFileAsHost() }, clock: clock.info(), rtt: S.rtt,
-        player: (getVideo(), playerKind), playerTime: (() => { const v = getVideo(); return v ? Math.round(v.currentTime * 10) / 10 : null; })(),
+        player: (getVideo(), playerKind), file: openFile(getVideo()), playerTime: (() => { const v = getVideo(); return v ? Math.round(v.currentTime * 10) / 10 : null; })(),
         visit: { title: visit.key, joinedRoomTitle: visit.joined, hostSettled: visit.settled, secondsIn: Math.round((Date.now() - visit.since) / 1000) },
     });
     if (document.body) init(); else document.addEventListener("DOMContentLoaded", init);

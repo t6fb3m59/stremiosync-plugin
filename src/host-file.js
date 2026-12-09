@@ -332,35 +332,27 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     }, 500);
     const mediaTitle = () => playerTitle.slice(0, 120);
 
-    // a stream that isn't ready (debrid still downloading, a limit, an error) plays the add-on's short notice video:
-    // far smaller than the file the stream promised. true, false, or null while it can't be told yet
-    const promised = new Map();
-    function promisedSize(seg) {
-        if (!promised.has(seg)) {
-            if (promised.size > 50) promised.clear();
-            promised.set(seg, null);
-            decodeStream(seg).then((st) => {
-                const n = st && st.behaviorHints && Number(st.behaviorHints.videoSize);
-                promised.set(seg, n > 0 && isFinite(n) ? n : 0);
-            });
-        }
-        return promised.get(seg);
+    // add-ons' notice videos (debrid still downloading, a limit, an error), known by exact size and length
+    const NOTICE_VIDEOS = new Map();
+    for (const l of INCLUDE_LINES("assets/notice-videos.txt")) {
+        const [bytes, dur] = l.split(" ").map(Number);
+        NOTICE_VIDEOS.set(bytes, (NOTICE_VIDEOS.get(bytes) || []).concat(dur));
     }
+    // the open file as mpv has it; the web player can't tell its size
+    function openFile(v) {
+        const api = v && v.id === BRIDGE ? mpvAPI() : null;
+        if (!api) return null;
+        let bytes = NaN, dur = NaN;
+        try { bytes = Number(api.getProperty("file-size")); dur = Number(api.getProperty("duration")); } catch (e) { /* nothing open */ }
+        return { bytes: bytes > 0 ? bytes : null, dur: dur > 0 ? Math.round(dur * 1000) / 1000 : null };
+    }
+    // true, false, or null while mpv is still opening the file
     function noticeVideo(v) {
         if (!v || !isPlayer()) return false;
-        const want = promisedSize(streamSeg(location.hash));
-        if (!want) return want === null ? null : false;
-        if (v.id === BRIDGE) {
-            const api = mpvAPI();
-            let got = NaN;
-            if (api) try { got = Number(api.getProperty("file-size")); } catch (e) { /* nothing open */ }
-            if (got > 0) return got < want / 10;
-            if (api) return null;
-        }
-        // the web player can't see the size: no real file needs 200 Mbps
-        const d = v.duration;
-        if (!(d > 0 && isFinite(d))) return null;
-        return want * 8 / d > 200e6;
+        const f = openFile(v);
+        if (!f) return false;
+        if (!f.dur) return null;
+        return !!f.bytes && (NOTICE_VIDEOS.get(f.bytes) || []).some((d) => Math.abs(d - f.dur) < 0.5);
     }
     function fmt(sec) {
         sec = Math.max(0, Math.floor(sec || 0));
