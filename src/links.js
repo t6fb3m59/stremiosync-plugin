@@ -192,6 +192,12 @@
         probing.set(raw, p);
         return p;
     }
+    // the invite itself in pasted text (its token, or an old ss1. invite), without the message around it
+    function inviteToken(text) {
+        text = String(text || "");
+        const m = /ss1\.[A-Za-z0-9_-]{8,}/.exec(text) || /stremiosync\/#([A-Za-z0-9]+)|[?&]ss=([A-Za-z0-9]+)/.exec(text);
+        return m ? m[1] || m[2] || m[0] : null;
+    }
     // finds an invite in pasted text: a link, markdown, ?ss=, an old ss1. invite, or (bare) the token alone
     function readInvite(text, bare) {
         text = String(text || "");

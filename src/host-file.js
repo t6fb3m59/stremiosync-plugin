@@ -86,7 +86,7 @@
     let page = null;
     let arrivedFromRoom = null;
 
-    // "Play host's version" button next to Stremio's Resume
+    // "Play room's version" button next to Stremio's Resume
     let hostBtn = null;
     const QUALITY = /\b(4320p|2160p|1440p|1080p|720p|576p|480p|360p|8k|4k|uhd)\b/i;
     function sourceLabel(src) {
@@ -107,7 +107,7 @@
             .find((e) => hasClass(e, "actions-") && [...e.children].some((c) => hasClass(c, "secondary-")));
         const play = actions && [...actions.querySelectorAll('[class*="play-button"]')].find((e) => hasClass(e, "play-button") && !e.classList.contains("stremiosync-hostver"));
         const own = !play;
-        if (isHost() || !actions || !rm.src || !rm.src.length) { if (hostBtn) { hostBtn.remove(); hostBtn = null; } return; }
+        if (!actions || !rm.src || !rm.src.length) { if (hostBtn) { hostBtn.remove(); hostBtn = null; } return; }
         if (hostBtn && hostBtn.classList.contains("ss-own") !== own) { hostBtn.remove(); hostBtn = null; }
         // only shown while a source has the host's file, like Resume
         if (!first) { if (hostBtn) { hostBtn.remove(); hostBtn = null; } return; }
@@ -134,7 +134,7 @@
             const go = () => {
                 const m = hostBtn && hostBtn.__src;
                 if (!m) return;
-                note("Play host's version: your source from", sourceLabel(m).addon);
+                note("Play room's version:", "your source from", sourceLabel(m).addon);
                 if (pick) pick.done = true;
                 playSource(m.href);
             };
@@ -156,31 +156,24 @@
         if (hostBtn.__state === key) return;
         hostBtn.__state = key;
         const [, label, sep, sub] = hostBtn.children;
-        label.textContent = "Play host's version";
+        label.textContent = "Play room's version";
         sub.children[0].textContent = lab.addon; sub.children[1].textContent = lab.q;
         sub.children[0].hidden = !lab.addon; sub.children[1].hidden = !lab.q;
         sub.classList.toggle("ss-noq", !lab.q);
         sep.hidden = sub.hidden = state !== "ready" || (!lab.addon && !lab.q);
         hostBtn.classList.toggle("ss-wait", state !== "ready");
         hostBtn.setAttribute("aria-disabled", state === "ready" ? "false" : "true");
-        if (lab.addon) hostBtn.title = "Plays " + lab.addon + (lab.q ? " " + lab.q : "") + ", the source of yours with the host's file"; else hostBtn.removeAttribute("title");
+        if (lab.addon) hostBtn.title = "Plays " + lab.addon + (lab.q ? " " + lab.q : "") + ", the source of yours with the room's file"; else hostBtn.removeAttribute("title");
     }
     let marksStyled = false;
-    async function scanSources() {
-        const rm = S.room && S.room.media;
-        if (!inRoom() || !rm || !rm.key || !onTitlePage(rm.key)) {
-            if (pick && Date.now() - pick.since > 3000) pick = null;
-            page = null;
-            if (hostBtn) { hostBtn.remove(); hostBtn = null; }
-            return;
-        }
-        if (!marksStyled && document.head) {
-            marksStyled = true;
-            const st = document.createElement("style");
-            st.id = "stremiosync-marks";
-            // a yellow ring on matching sources; Stremio's "Last used" flag gets Resume's green
-            const y = "var(--notice-color,rgba(246,199,0,1))";
-            st.textContent = `a[data-stremiosync-match=""]{position:relative;box-shadow:inset 0 0 0 2px ${y};border-radius:var(--border-radius,.75rem)}
+    function styleMarks() {
+        if (marksStyled || !document.head) return;
+        marksStyled = true;
+        const st = document.createElement("style");
+        st.id = "stremiosync-marks";
+        // a yellow ring on matching sources; Stremio's "Last used" flag gets Resume's green
+        const y = "var(--notice-color,rgba(246,199,0,1))";
+        st.textContent = `a[data-stremiosync-match=""],[data-stremiosync-episode]{position:relative;box-shadow:inset 0 0 0 2px ${y};border-radius:var(--border-radius,.75rem)}
 [data-stremiosync-first]{order:-1}
 a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color,rgba(34,179,101,1))!important;color:var(--action-foreground-color,#fff)!important}
 .stremiosync-hostver{box-shadow:inset 0 0 0 2px ${y};cursor:pointer;min-width:0;max-width:100%}
@@ -201,8 +194,42 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 .stremiosync-hostver.ss-wait .ss-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:640px){.stremiosync-hostver .ss-sub:not(.ss-noq) .ss-addon{display:none}.stremiosync-hostver .ss-sub{max-width:9rem}}
 @media (max-width:360px){.stremiosync-hostver .ss-sep,.stremiosync-hostver .ss-sub{display:none}}`;
-            document.head.appendChild(st);
+        document.head.appendChild(st);
+    }
+    // Stremio's row for an episode in a title's list knows its video through React's props
+    function rowVideo(el) {
+        if (el.__ssVideo !== undefined) return el.__ssVideo;
+        const k = Object.keys(el).find((x) => x.startsWith("__reactFiber$"));
+        let id = null;
+        for (let f = k && el[k], i = 0; f && i < 8 && id === null; f = f.return, i++) {
+            const p = f.memoizedProps;
+            if (p && p.video && typeof p.video.id === "string") id = p.video.id;
         }
+        return (el.__ssVideo = id);
+    }
+    // the same yellow ring on the room's episode in a title's episode list
+    function markEpisode() {
+        const rm = S.room && S.room.media;
+        const parts = inRoom() && rm && rm.key ? rm.key.split("/").map(decodeURIComponentSafe) : [];
+        const want = parts.length === 3 && parts[2] !== parts[1] && /^#\/(detail|metadetails)\//.test(location.hash) ? parts[2] : null;
+        if (want) styleMarks();
+        for (const el of document.querySelectorAll("[data-stremiosync-episode]")) if (!want || rowVideo(el) !== want) el.removeAttribute("data-stremiosync-episode");
+        if (!want) return;
+        for (const el of document.querySelectorAll('[class*="video-"][title]')) {
+            if (![...el.classList].some((c) => c.startsWith("video-"))) continue;
+            if (rowVideo(el) === want && !el.hasAttribute("data-stremiosync-episode")) el.setAttribute("data-stremiosync-episode", "");
+        }
+    }
+    async function scanSources() {
+        markEpisode();
+        const rm = S.room && S.room.media;
+        if (!inRoom() || !rm || !rm.key || !onTitlePage(rm.key)) {
+            if (pick && Date.now() - pick.since > 3000) pick = null;
+            page = null;
+            if (hostBtn) { hostBtn.remove(); hostBtn = null; }
+            return;
+        }
+        styleMarks();
         const src = await readSources(rm.key);
         // moved on while reading
         if (!S.room || S.room.media !== rm || !onTitlePage(rm.key)) return;
@@ -241,13 +268,13 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (matches.length) {
             pick.done = true;
             note("playing your source with the host's file");
-            toast("Playing the host's file from your sources");
+            toast("Playing the room's file from your sources");
             pick.played = { navs, tries: 0, reached: false };
             playSource(matches[0].href);
         } else if (src.answered && !src.bare) {
             pick.done = true;
             note("no source with the host's file:", links.length, "sources for this title,", src.all, "in all");
-            toast(want.length ? "None of your sources has the host's file: pick one to watch along" : "Pick a source to watch along");
+            toast(want.length ? "None of your sources has the room's file: pick one to watch along" : "Pick a source to watch along");
             hideCover("none of your sources has the host's file");
         }
     }

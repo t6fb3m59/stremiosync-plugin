@@ -71,7 +71,7 @@
                     const one = String(text || "").trim().replace(/\s*[\r\n]+\s*/g, " ");
                     if (!readInvite(one, id === "invite")) return;
                     e.preventDefault();
-                    el.value = one;
+                    el.value = id === "invite" ? inviteToken(one) || one : one;
                     useInvite(one);
                 };
                 el.addEventListener("paste", (e) => raw(e, e.clipboardData && e.clipboardData.getData("text/plain")));
@@ -152,12 +152,12 @@
                 : [S.rs.paused ? bit(ICON.pause, "Paused", at) : bit(ICON.play, "Playing", at)];
             if (host && !host.inPlayer && host.id !== S.you) bits.push(bit(ICON.away, "The host isn't watching"));
             const same = sameFileAsHost();
-            if (same !== null) bits.push(same ? bit(ICON.same, "You're playing the same file as the host") : bit(ICON.other, "You're playing a different file from the host's"));
+            if (same !== null) bits.push(same ? bit(ICON.same, "You're playing the room's file") : bit(ICON.other, "You're playing a different file from the room's"));
             how = bits.join("");
         }
         const cant = !!(rm && cantOpen && cantOpen.key === rm.key && mediaKey() !== rm.key);
         let open = rm && titlePage(rm.key) && mediaKey() !== rm.key && (cant || !onTitlePage(rm.key))
-            ? `<button class="btn${cant ? " ghost" : ""}" data-a="open"${cant ? " disabled" : ""} title="${cant ? "None of your add-ons can open this title" : "Opens it in your Stremio and plays it from your own sources"}">${isHost() ? "Back to the room's title" : "Open host's title"}</button>` : "";
+            ? `<button class="btn${cant ? " ghost" : ""}" data-a="open"${cant ? " disabled" : ""} title="${cant ? "None of your add-ons can open this title" : "Opens it in your Stremio and plays it from your own sources"}">Open room's title</button>` : "";
         if (cant) open += `<div class="note">None of your add-ons can open this title.</div>`;
         if (shownHold() && canControl() && ((S.room && S.room.waiting) || []).length)
             open += `<button class="btn ghost" data-a="go" title="Start playing now; whoever is still loading catches up">Start now</button>`;
@@ -216,7 +216,8 @@
     function useInvite(text) {
         const inv = readInvite(text, true);
         if (!inv) { S.conn = "error"; S.connMsg = "That's not a valid invite"; render(); return false; }
-        S.lastInvite = text.trim();
+        S.lastInvite = inviteToken(text) || text.trim();
+        const box = root.getElementById("invite"); if (box) box.value = S.lastInvite;
         const nameEl = root.getElementById("name"); if (nameEl && nameEl.value.trim()) settings.name = nameEl.value.trim();
         settings.tab = "join";
         save();
@@ -314,7 +315,7 @@
             case "go": send({ t: "go" }); break;
             case "open":
                 if (S.room && S.room.media && titlePage(S.room.media.key)) openTitle(S.room.media.key);
-                else note("Open host's title: the room has nothing to open");
+                else note("Open room's title: the room has nothing to open");
                 break;
         }
     }

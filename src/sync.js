@@ -70,9 +70,9 @@
         pick = settings.autoSource ? { key, since: Date.now(), firstLinkAt: 0, done: false } : null;
         arrivedFromRoom = { key, at: Date.now() };
         goToTitle(key, page);
-        const name = (S.room && S.room.media && S.room.media.title) || "the host's title";
+        const name = (S.room && S.room.media && S.room.media.title) || "the room's title";
         if (settings.autoSource) showCover(key, name);
-        else toast("Opening " + name + ": pick a source (the host's file is marked)");
+        else toast("Opening " + name + ": pick a source (the room's file is marked)");
     }
 
     // the cover hides the title page while we look for the host's file; lifted on play, no match, 20 s, Escape or leaving
@@ -83,7 +83,7 @@
         if (hostEl.parentNode !== document.documentElement) document.documentElement.appendChild(hostEl);
         const el = root.getElementById("cover");
         el.querySelector(".cover-title").textContent = name;
-        el.querySelector(".cover-sub").textContent = "Finding the host's file in your sources…";
+        el.querySelector(".cover-sub").textContent = "Finding the room's file in your sources…";
         el.hidden = false; el.classList.remove("leaving");
         cover = { key, since: Date.now() };
         const b = el.querySelector('[data-a="showsources"]');
@@ -101,7 +101,7 @@
         if (!cover) return;
         if (!inRoom()) return hideCover("you left the room");
         const h = location.hash;
-        if (isPlayer()) return hideCover("the host's file is playing");
+        if (isPlayer()) return hideCover("the room's file is playing");
         if (!(h === "#/" || h === "" || onTitlePage(cover.key))) return hideCover("you went elsewhere");
         if (!pick || pick.key !== cover.key) return hideCover("the room moved on");
         if (Date.now() - cover.since > 20000) { pick.done = true; toast("Your add-ons are taking long: pick a source to watch along"); return hideCover("add-ons too slow"); }
