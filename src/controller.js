@@ -94,7 +94,7 @@
             if (name !== "paused" && name !== "time") return pass(action);
             if (!roomGate()) return pass(action);
             const v = getVideo();
-            if (!v) return pass(action);
+            if (!v || noticeVideo(v) === true) return pass(action); // an add-on's notice video: yours alone
             if (name === "paused") {
                 const type = val ? "pause" : "play";
                 if (waitLocked()) { pulseWait(); note("your", type, "does nothing: the room is waiting"); return undefined; }

@@ -100,6 +100,7 @@
     // your play, pause or seek: sent to the room and applied here
     function localAction(type, v, opts) {
         const now = Clock.mono(), o = opts || {};
+        if (noticeVideo(v) === true) { note("your", type, "on the add-on's notice video → not sent"); return; }
         if (!canControl()) {
             note("your", type, "refused: only the host controls playback");
             toast("Only the host controls playback", true);
@@ -131,7 +132,7 @@
     const roomWaits = () => !!(inRoom() && S.room && S.room.wait);
     // loaded and in place for the room's current state
     function inPlaceFor(v, now) {
-        if (!v || !S.rs || !sameMedia() || betweenStreams(v) || atEnd(v) || !!v.paused !== !!S.rs.paused) return false;
+        if (!v || !S.rs || !sameMedia() || betweenStreams(v) || atEnd(v) || !!v.paused !== !!S.rs.paused || noticeVideo(v) === true) return false;
         const off = posOf(v) - expectedPos(now);
         // since the room last moved: behind by what it allows, we catch up; ahead, we ease back (further ahead is seeked once playing)
         if (Math.abs(off) > 1.0 && !(carried() && (off < 0 ? -off <= owedLimit() : off <= Math.max(1.0, catchupAt() + 2)))) return false;
@@ -158,7 +159,13 @@
         const key = mediaKey();
         const vis = currentVisit();
         if (key !== curKey) { curKey = key; last = null; sentKey = null; renderSoon(); }
-        if (!inRoom() || !S.room || !v || !sameMedia()) { catchupOff(); holdCatch = false; jumpCatch = false; }
+        const notice = inRoom() && v && key ? noticeVideo(v) : false;
+        if (notice === true && !vis.notice) {
+            vis.notice = true;
+            note("the stream played the add-on's notice video, not the title's file → the room isn't told");
+            toast("This stream played your add-on's notice video instead of the file (still downloading on your debrid service, or an error). The room isn't told. Open the stream again once the file is ready.", true);
+        }
+        if (!inRoom() || !S.room || !v || !sameMedia() || notice === true) { catchupOff(); holdCatch = false; jumpCatch = false; }
         syncController();
         syncHandover();
         if (isPlayer() && !ctl && inRoom() && !noCtlNoted && Date.now() - (currentVisit().since || 0) > 3000) { noCtlNoted = true; note("Stremio's player controller not found: your play, pause and seeks won't reach the room"); }
@@ -169,10 +176,11 @@
 
         // a host's new title is announced once it has started where Stremio put it, with its file's fingerprints
         if (v && key && isHost() && !vis.joined && !vis.settled) {
-            if (hostStartReady(v, vis) && mySrc.key === key && mySrc.prints) {
+            if ((notice === false || (notice === null && now > vis.since + 5000)) && hostStartReady(v, vis) && mySrc.key === key && mySrc.prints) {
                 vis.settled = true; sentKey = key;
                 note("your new title started at", fmt(v.currentTime || 0), v.paused ? "(paused)" : "(playing)", "→ the room starts from there");
                 const media = { key, title: mediaTitle(), src: mySrc.prints };
+                titleSent = media.title;
                 sentSrc = media.src.join();
                 const held = !!(load && load.key === key && load.holdStart);
                 send({ t: "media", ...media, pos: v.currentTime || 0, paused: held ? false : !!v.paused, at: rt });
@@ -182,13 +190,20 @@
                 if (S.room) S.room.media = media;
                 last = null;
             }
-        } else if (v && key && sentKey !== key && (v.duration > 0 || now > vis.since + 1500)) {
-            sentKey = key;
-            send({ t: "media", key, title: mediaTitle(), pos: v.currentTime || 0, paused: !!v.paused, at: rt });
+        } else if (v && key && sentKey !== key && (v.duration > 0 || now > vis.since + 1500) && (notice === false || (notice === null && now > vis.since + 5000))) {
+            sentKey = key; titleSent = mediaTitle();
+            send({ t: "media", key, title: titleSent, pos: v.currentTime || 0, paused: !!v.paused, at: rt });
         } else if (!key && sentKey !== "") {
             // left the player: send a status right away
             sentKey = "";
             lastStatus = 0;
+        }
+        // the title's name once Stremio has it: a title can start before its details load
+        const rmT = S.room && S.room.media, name = mediaTitle();
+        if (isHost() && rmT && key && rmT.key === key && sentKey === key && name && name !== rmT.title && name !== titleSent) {
+            titleSent = name;
+            note("the title's name is known now → sent to the room");
+            send({ t: "media", key, title: name, src: rmT.src || [], pos: v ? v.currentTime || 0 : 0, paused: v ? !!v.paused : true, at: rt });
         }
 
         // a player we can't control: say so
@@ -201,7 +216,7 @@
         let unloaded = false;
         if (v && sameMedia() && S.rs) {
             if (hostStarting()) {
-            } else if (betweenStreams(v)) {
+            } else if (betweenStreams(v) || notice === true) {
                 unloaded = true;
             } else if (atEnd(v)) {
                 if (!vis.ended) { vis.ended = true; note("reached the end of the title → left as it is; the room follows the host's next title"); }
@@ -251,10 +266,10 @@
             lastStatus = now;
             const hosting = !!(nl && nl.hosting());
             send({
-                t: "status", key, inPlayer: !!key, paused: v ? !!v.paused : true,
-                buf: !!v && readyOf(v) < 3,
+                t: "status", key, inPlayer: !!key && notice !== true, paused: v ? !!v.paused : true,
+                buf: !!v && (readyOf(v) < 3 || notice === true),
                 pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(), sl: v ? lagOf(v) : undefined,
-                dur: v && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
+                dur: v && notice !== true && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
                 rdy: inPlace ? S.rs.seq : undefined,
                 pick: pickingNow,
                 cant: cantNow || undefined,

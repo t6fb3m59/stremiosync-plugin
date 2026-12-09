@@ -2,7 +2,7 @@
     let lastSeekFix = 0, last = null;
     // the room state this player was put in place for; after that, gaps are caught up rather than seeked
     let positionedSeq = null, rdySent = null, lastPicking = false;
-    let curKey = "", sentKey = null, warnedKey = null, lastStatus = 0;
+    let curKey = "", sentKey = null, titleSent = "", warnedKey = null, lastStatus = 0;
     const hooked = new WeakSet();
     let followPending = false, followOnWelcome = false;
     let visit = { key: null, since: 0, joined: false, settled: false };

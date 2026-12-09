@@ -330,7 +330,38 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         const p = await coreState("player");
         playerTitle = p && typeof p.title === "string" ? p.title.replace(/\s+/g, " ").trim() : "";
     }, 500);
-    const mediaTitle = () => playerTitle.slice(0, 120) || mediaKey();
+    const mediaTitle = () => playerTitle.slice(0, 120);
+
+    // a stream that isn't ready (debrid still downloading, a limit, an error) plays the add-on's short notice video:
+    // far smaller than the file the stream promised. true, false, or null while it can't be told yet
+    const promised = new Map();
+    function promisedSize(seg) {
+        if (!promised.has(seg)) {
+            if (promised.size > 50) promised.clear();
+            promised.set(seg, null);
+            decodeStream(seg).then((st) => {
+                const n = st && st.behaviorHints && Number(st.behaviorHints.videoSize);
+                promised.set(seg, n > 0 && isFinite(n) ? n : 0);
+            });
+        }
+        return promised.get(seg);
+    }
+    function noticeVideo(v) {
+        if (!v || !isPlayer()) return false;
+        const want = promisedSize(streamSeg(location.hash));
+        if (!want) return want === null ? null : false;
+        if (v.id === BRIDGE) {
+            const api = mpvAPI();
+            let got = NaN;
+            if (api) try { got = Number(api.getProperty("file-size")); } catch (e) { /* nothing open */ }
+            if (got > 0) return got < want / 10;
+            if (api) return null;
+        }
+        // the web player can't see the size: no real file needs 200 Mbps
+        const d = v.duration;
+        if (!(d > 0 && isFinite(d))) return null;
+        return want * 8 / d > 200e6;
+    }
     function fmt(sec) {
         sec = Math.max(0, Math.floor(sec || 0));
         const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;

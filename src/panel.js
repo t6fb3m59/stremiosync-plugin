@@ -145,7 +145,7 @@
             what = `<div class="now idle">Nothing playing yet</div>`;
             how = isHost() ? "Open any title: everyone else will follow." : "Waiting for the host to pick something…";
         } else {
-            what = `<div class="now" title="${esc(rm.title)}">${esc(rm.title || rm.key)}</div>`;
+            what = `<div class="now" title="${esc(rm.title)}">${esc(rm.title || "A title")}</div>`;
             const bit = (icon, tip, text = "") => `<span class="bit" title="${tip}" aria-label="${tip}">${icon}${esc(text)}</span>`;
             const at = S.rs ? fmt(expectedPos(Clock.mono())) : "";
             const bits = !S.rs ? [] : S.rs.hold ? [`<span>${S.rs.catchup ? "Waiting for someone to catch up at " : "Waiting for everyone to load at "}${esc(at)}</span>`]
@@ -378,7 +378,7 @@
         traffic: nl && nl.traffic ? nl.traffic() : null,
         waitingFor: waitIds().map((id) => { const m = ((S.room && S.room.members) || []).find((x) => x.id === id); return m ? m.name + (id === S.you ? " (you)" : "") : id; }),
         transport: viaNostr() ? "nostr" : S.session ? "server" : null, cantOpen: cantOpen ? cantOpen.key : null, hostingNostr: !!(nl && nl.hosting()), relays: nl ? nl.relays() : null,
-        mode: S.room && S.room.mode, roomKey: S.room && S.room.media && S.room.media.key, myKey: curKey,
+        mode: S.room && S.room.mode, roomKey: S.room && S.room.media && S.room.media.key, roomTitle: S.room && S.room.media && S.room.media.title, myKey: curKey,
         sameMedia: sameMedia(), gap: +measuredGap().toFixed(2), rs: S.rs, source: { mine: mySrc.prints, host: S.room && S.room.media && S.room.media.src, sameFile: sameFileAsHost() }, clock: clock.info(), rtt: S.rtt,
         player: (getVideo(), playerKind), playerTime: (() => { const v = getVideo(); return v ? Math.round(v.currentTime * 10) / 10 : null; })(),
         visit: { title: visit.key, joinedRoomTitle: visit.joined, hostSettled: visit.settled, secondsIn: Math.round((Date.now() - visit.since) / 1000) },
