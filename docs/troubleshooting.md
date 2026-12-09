@@ -14,7 +14,7 @@
 
 **"This stream played your add-on's notice video".** Your debrid service doesn't have the file ready yet (or the add-on hit an error or a limit), so the add-on played its short notice video instead. The room isn't told about it and doesn't wait for you. Open the stream again once the file is ready.
 
-**An add-on's notice video set the room's title anyway.** The plugin only knows the notice videos on its list, and only with the built-in mpv. Open an issue with the add-on's name and `StremioSyncDebug().file` (the open file's size and length, run while the notice video plays) so it can be added.
+**An add-on's notice video set the room's title anyway.** The plugin only knows the notice videos on its list. Open an issue with the add-on's name and `StremioSyncDebug().file` (the open file's size and length, run while the notice video plays; the web player shows only the length, so use the built-in mpv if you can) so it can be added.
 
 **Toasts appear but someone's player doesn't follow.** Their plugin can't control their player. Check `StremioSyncDebug().player` on their side:
 - `none` while watching: an unsupported setup. External players (VLC, mpv) can't be synced; switch to the built-in player or the built-in mpv, then reopen the stream. See [Supported players](../README.md#supported-players).
