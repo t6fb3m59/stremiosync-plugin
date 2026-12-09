@@ -15,18 +15,19 @@ export const MODULES = [
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n?/g, "\n");
 
-// one entry per line; blank lines are skipped
-export function lines(path) {
-    const out = read(path).split("\n").map((l) => l.trim()).filter(Boolean);
+// invite lines: a list of short lines
+export function inviteLines(path) {
+    const list = JSON.parse(read(path));
     const seen = new Set();
-    for (const l of out) {
+    for (const l of list) {
+        if (typeof l !== "string" || !l.trim() || l !== l.trim()) throw new Error(`${path}: not a trimmed line: ${JSON.stringify(l)}`);
         if (l.length > 100) throw new Error(`${path}: longer than 100 characters: ${l}`);
         if (/[—·✓]/.test(l)) throw new Error(`${path}: no em dashes, middle dots or checkmarks: ${l}`);
         const k = l.toLowerCase();
         if (seen.has(k)) throw new Error(`${path}: repeated: ${l}`);
         seen.add(k);
     }
-    return out;
+    return list;
 }
 
 // add-ons' notice videos: every entry needs its SHA-256, length and size; other fields are kept for later
@@ -39,12 +40,14 @@ export function noticeVideos(path) {
     return list;
 }
 
-// a module's source with its assets filled in; INCLUDE_JSON takes only the fields named
+// a module's source with its assets filled in; INCLUDE_JSON("path", "a b") takes only the fields named
+const ASSETS = { "assets/invite-lines.json": inviteLines, "assets/notice-videos.json": noticeVideos };
 export function source(name) {
-    return read(`src/${name}.js`).replace(/INCLUDE_LINES\("([^"]+)"\)/g, (_, path) =>
-        "[\n" + lines(path).map((l) => "        " + JSON.stringify(l) + ",").join("\n") + "\n    ]")
-        .replace(/INCLUDE_JSON\("([^"]+)", "([^"]+)"\)/g, (_, path, fields) =>
-            JSON.stringify(noticeVideos(path).map((v) => fields.split(" ").map((f) => v[f]))));
+    return read(`src/${name}.js`).replace(/INCLUDE_JSON\("([^"]+)"(?:, "([^"]+)")?\)/g, (_, path, fields) => {
+        if (!ASSETS[path]) throw new Error(`no checks for ${path}`);
+        const list = ASSETS[path](path);
+        return JSON.stringify(fields ? list.map((v) => fields.split(" ").map((f) => v[f])) : list);
+    });
 }
 
 // all modules in one function, as written (unit tests take parts of it); src/imports.js stays out

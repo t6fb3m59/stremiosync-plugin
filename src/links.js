@@ -82,7 +82,7 @@
     // invite links open this page, which hands the token to Stremio; the part after # never reaches the server
     const INVITE_PAGE = "https://t6fb3m59.github.io/stremiosync/#";
     const INVITE_TEXT = "Join my Stremio watch party:";
-    const INVITE_LINES = INCLUDE_LINES("assets/invite-lines.txt");
+    const INVITE_LINES = INCLUDE_JSON("assets/invite-lines.json");
     // a server's own invite text and lines; anything missing or not text keeps ours
     function inviteFrom(o) {
         if (!o || typeof o !== "object") return null;
