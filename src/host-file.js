@@ -278,9 +278,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             hideCover("none of your sources has the host's file");
         }
     }
-    // marks Stremio's cards for sources with the host's file (the host's own are matched but not marked) and moves them up with CSS order
+    // marks Stremio's cards for sources with the room's file and moves them up with CSS order
     function markSources(hrefs) {
-        const shown = !isHost();
         for (const a of document.querySelectorAll('a[href^="#/player/"]')) {
             const match = hrefs.has(a.getAttribute("href")) && !hasClass(a, "play-button");
             if (!match && !a.hasAttribute("data-stremiosync-match") && !a.__ssItem) continue;
@@ -292,9 +291,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             }
             item = item || a;
             if (match) {
-                const val = shown ? "" : "self";
-                if (a.getAttribute("data-stremiosync-match") !== val) a.setAttribute("data-stremiosync-match", val);
-                if (shown !== item.hasAttribute("data-stremiosync-first")) item.toggleAttribute("data-stremiosync-first", shown);
+                if (a.getAttribute("data-stremiosync-match") !== "") a.setAttribute("data-stremiosync-match", "");
+                if (!item.hasAttribute("data-stremiosync-first")) item.setAttribute("data-stremiosync-first", "");
             } else {
                 if (a.hasAttribute("data-stremiosync-match")) a.removeAttribute("data-stremiosync-match");
                 if (item.hasAttribute("data-stremiosync-first")) item.removeAttribute("data-stremiosync-first");
