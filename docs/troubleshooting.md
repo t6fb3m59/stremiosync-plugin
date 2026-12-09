@@ -8,9 +8,9 @@
 
 **"Stremio only allows encrypted connections…"** You entered `ws://` or `http://`. Use the bare public IP or domain (e.g. `203.0.113.7`), or `wss://…`.
 
-**"… needs a password" / "The saved password for … didn't work" / "No room with code …"** Passwords are set under **Servers** in the plugin's settings (Settings → Plugins → StremioSync), never in the room menu. A server that needs one shows a password field there; enter it and the plugin checks it with the server straight away ("password saved ✓" or "That password didn't work"). If a saved password stops working, the server's password was changed: enter the new one. Passwords are case-sensitive. Codes aren't case-sensitive. Rooms close 10 minutes after everyone leaves, and when the server restarts.
+**"… needs a password" / "The saved password for … didn't work" / "No room with code …"** Passwords are set under **Servers** in the plugin's settings (Settings → Plugins → StremioSync), never in the room menu. A server that needs one shows a password field there; enter it and the plugin checks it with the server straight away ("Password saved" or "That password didn't work"). If a saved password stops working, the server's password was changed: enter the new one. Passwords are case-sensitive. Codes aren't case-sensitive. Rooms close 10 minutes after everyone leaves, and when the server restarts without snapshots on.
 
-**The pill doesn't appear.** In Stremio Enhanced → Settings → Plugins, make sure StremioSync is switched on, then restart Stremio.
+**The Watch together button doesn't appear.** In Stremio Enhanced → Settings → Plugins, make sure StremioSync is switched on, then restart Stremio.
 
 **Toasts appear but someone's player doesn't follow.** Their plugin can't control their player. Check `StremioSyncDebug().player` on their side:
 - `none` while watching: an unsupported setup. External players (VLC, mpv) can't be synced; switch to the built-in player or the built-in mpv, then reopen the stream. See [Supported players](../README.md#supported-players).
@@ -38,7 +38,7 @@ The first is normal now and then: the plugin skips that relay for a moment (2 s,
 
 **Fixing it.** It's usually the network, not the plugin. If a relay refuses a fresh connection right away, its limit is on your address.
 1. On a VPN: switch to another exit, or leave Stremio out of the VPN (split tunnelling).
-2. Use relays that don't limit you, or your own (the plugin's **Server** setting takes `wss://` relays, comma-separated).
+2. Use relays that don't limit you, or your own (add them under **Servers** in the plugin's settings: `wss://` relays, separated by commas or spaces).
 3. For big rooms or a VPN you can't change: use a [StremioSync server](https://github.com/t6fb3m59/stremiosync-server), which has no rate limits.
 
 **Collecting details for a bug report.** In Stremio Enhanced, open dev tools (start it with `--devtools`) and run `StremioSyncDebug()` in the console. Include its output, and for server rooms the server's logs (`docker compose logs stremiosync` / `kubectl logs`; they contain no names or addresses).

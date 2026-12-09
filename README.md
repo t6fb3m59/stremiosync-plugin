@@ -19,11 +19,11 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 ## Features
 
 - **No setup:** rooms run through public Nostr relays (or your own), encrypted with the room code. If the host leaves, the room moves to someone else.
-- **Tight sync:** NTP-style clock alignment and scheduled starts put everyone within milliseconds of each other. Up to 1 s behind the room (configurable) your player is never touched; further behind, it's caught up with a little extra speed. Ahead of the room it's eased back with a little less speed, and far off by a single seek.
+- **Tight sync:** NTP-style clock alignment, and plays and speed changes scheduled so everyone's player changes at the same moment, put everyone within milliseconds of each other. Pauses and plays also close small gaps (up to 0.5 s each), by stopping or starting a moment later or earlier, never by skipping. Up to 1 s behind the room (configurable) your player is otherwise never touched; further behind, it's caught up with a little extra speed. Ahead of the room it's eased back with a little less speed, and far off by a single seek.
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
 - **Follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the host's file from their own sources (by torrent, across debrid services and add-ons).
 - **Safe with debrid:** rooms only ever learn which title and episode is playing, never stream links or add-on addresses (which contain debrid API keys). Everyone plays through their own account.
-- **Room rules:** shared or host-only control, pause when someone drops out, wait for everyone to load, and a maximum time difference.
+- **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone to load, and a maximum time difference.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.
 - **Resilient:** automatic reconnects, rooms that survive short outages, and relays that limit how often you send are worked around rather than dropped.
 
@@ -38,11 +38,11 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 1. Click **Watch together** (in Stremio's top bar or the player's controls) and enter your name.
 2. **Create → Create room**, then **Copy invite**, and paste it into a chat. The invite says where the room is, so it works whatever your friends have set up.
 3. Friends click the link and are in. Or they paste the invite into **Join**.
-
-The link opens a small page on GitHub Pages that hands the invite to Stremio. The invite sits after `#` in the link, and browsers never send that part anywhere: **the invite never leaves your device**, and GitHub only sees that someone opened the page.
 4. Open any title. Everyone follows, and playback stays in sync.
 
-The host can switch between **Everyone** and **Host only** control at any time and pass the crown (♛) to someone else.
+The link opens a small page on GitHub Pages that hands the invite to Stremio. The invite sits after `#` in the link, and browsers never send that part anywhere: **the invite never leaves your device**, and GitHub only sees that someone opened the page.
+
+The host can switch playback control between **Everyone** and **Only the host** at any time, and hand hosting to someone else with **Make host** next to their name.
 
 Where new rooms go is set under **Servers** in the plugin's settings: public Nostr relays, your own relays, or one or more StremioSync servers. A server that needs a password shows a field for it there, and the password is checked with the server right away; it's never sent, only proven.
 
@@ -72,7 +72,7 @@ Where new rooms go is set under **Servers** in the plugin's settings: public Nos
 
 ## Compatibility
 
-Rooms use protocol version **1**. A plugin and a server (or another member's plugin hosting a Nostr room) that speak different versions refuse each other with a clear message asking to update. Plugin 1.0.x works with server 1.0.x.
+Rooms use protocol version **3**. A plugin and a server (or another member's plugin hosting a Nostr room) that speak different versions refuse each other with a clear message asking to update. Plugin 1.1.1 works with server 1.1.1.
 
 StremioSync isn't actively tested alongside other Stremio Enhanced plugins. If it conflicts with one you use, please [open an issue](https://github.com/t6fb3m59/stremiosync-plugin/issues): compatibility reports are welcome.
 

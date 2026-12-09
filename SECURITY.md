@@ -19,4 +19,4 @@ Report security issues as normal [GitHub issues](../../issues) on this repositor
 - **Server rooms:** encrypted in transit up to the server operator's TLS front, not end to end; the server sees names and titles in the clear, so its operator must be trusted. The server's own privacy model is in its [SECURITY.md](https://github.com/t6fb3m59/stremiosync-server/blob/main/SECURITY.md).
 - The plugin refuses unencrypted connections to anything but localhost.
 - Source fingerprints are HMAC-SHA256 keyed with the room code over the torrent hash, OpenSubtitles hash, or filename and size (64 bits). Someone with the room code can check a guess of which torrent the host plays; nobody else can, a server's operator included (the server never has the code).
-- A member's server `id` is a secret: other members only ever see a hash of it, so they can't take over someone's slot or crown.
+- A member's server `id` is a secret: other members only ever see a hash of it, so they can't take over someone's slot or role as host.
