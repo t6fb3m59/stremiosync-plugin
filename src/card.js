@@ -14,7 +14,7 @@
                 const b = e.target.closest && e.target.closest("button[data-act]");
                 if (!b || !S.rs || !S.rs.hold) return;
                 if (b.dataset.act === "go") { note("Start now"); send({ t: "go" }); }
-                else { note("Stay paused"); send({ t: "pause", pos: S.rs.pos, at: Clock.mono(), rate: S.rs.rate || 1 }); }
+                else { note("Stay paused"); sendPress({ t: "pause", pos: S.rs.pos, at: Clock.mono(), rate: S.rs.rate || 1 }); }
             });
         }
         const ids = waitIds();

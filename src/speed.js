@@ -67,8 +67,7 @@
         // the room schedules it so everyone changes together, us too: until then, the speed we had
         const now = Clock.mono();
         note("your player: speed", x + "x → sent to the room");
-        send({ t: "rate", pos: expectedPos(now), at: now, rate: x });
-        unconfirmed = { type: "rate", rate: x, at: now };
+        sendPress({ t: "rate", pos: expectedPos(now), at: now, rate: x });
         return keep;
     }
 
@@ -117,8 +116,7 @@
         const pos = typeof o.pos === "number" ? o.pos : type === "seek" ? v.currentTime || 0 : S.rs ? expectedPos(now) : posOf(v);
         const rate = (S.rs && S.rs.rate) || 1;
         note("your", type, "at", fmt(pos), "→ sent to the room", isHost() ? "(as host)" : "");
-        send({ t: type, pos, at: now, rate });
-        unconfirmed = { type, pos, rate, at: now };
+        sendPress({ t: type, pos, at: now, rate });
         // a pause is scheduled by the room: we play on until it comes
         if (type === "pause" && !roomPaused && !startToCome) {
             const seq = S.rs && S.rs.seq;

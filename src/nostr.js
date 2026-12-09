@@ -343,13 +343,13 @@
                 if (m.t === "hello") {
                     if (m.v !== PROTO_V) { emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
                     if (!mem && R.members.size >= MAX_MEMBERS) { emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
-                    mem = { id: pub, name: cleanName(m.name), n: typeof m.n === "string" ? m.n.slice(0, 32) : "", order: mem ? mem.order : ++order, lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
+                    mem = { id: pub, name: cleanName(m.name), n: typeof m.n === "string" ? m.n.slice(0, 32) : "", order: mem ? mem.order : ++order, lastPress: mem ? mem.lastPress : "", lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
                         avatar: (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined };
                     R.members.set(pub, mem);
                     emit(pub, { t: "welcome", you: pub, room: code, v: PROTO_V, srv: now });
                     dirty = true;
                     sendRoom(now);
-                    emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }));
+                    emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }, mem.lastPress ? { ref: mem.lastPress } : {}));
                     return;
                 }
                 if (!mem) { if (m.t !== "bye") emit(pub, { t: "rejoin" }); return; }
@@ -357,22 +357,26 @@
                 let at = finite(m.at) ? Math.floor(m.at) : 0;
                 if (at <= 0 || at > now || now - at > 10000) at = now;
                 const isHost = pub === R.host;
+                // a press carries its id, sent back with what it caused
+                const press = m.t === "play" || m.t === "pause" || m.t === "seek" || m.t === "rate";
+                if (press) { if (typeof m.ref !== "string" || !m.ref || m.ref.length > 16) return; mem.lastPress = m.ref; }
+                const pressed = (action) => emit(null, Object.assign(stateMsg(action, mem.name, now, pub), { ref: m.ref }));
                 switch (m.t) {
                     case "ping": clockCheck(pub, m.c, now); break;
                     case "play": case "pause": case "seek":
-                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host controls playback" }); emit(pub, stateMsg("revert", "", now)); return; }
+                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host controls playback", ref: m.ref }); emit(pub, stateMsg("revert", "", now)); return; }
                     { // a hold: a skip moves it, a play starts now, a pause ends it
                         const old = R.state, prev = R.hold, held = !!prev;
                         // a play before a pause has come: it never happens
                         if (m.t === "play" && old.paused && old.at > now && !held) {
                             R.state = { ...settled(old), pos: clampPos(expected(old, now)), paused: false, at: now, seq: old.seq + 1 };
-                            emit(null, stateMsg(m.t, mem.name, now, pub));
+                            pressed(m.t);
                             break;
                         }
                         // a pause before a start has come (not a speed change, which is already moving): it never starts
                         if (m.t === "pause" && !old.paused && old.at > now && !(old.prev > 0) && !held) {
                             R.state = { ...settled(old), pos: old.pos, paused: true, at: now, seq: old.seq + 1 };
-                            emit(null, stateMsg(m.t, mem.name, now, pub));
+                            pressed(m.t);
                             break;
                         }
                         R.hold = null;
@@ -387,12 +391,12 @@
                         if (Math.abs(R.state.pos - expected(old, now)) >= 1) R.movedSeq = R.state.seq;
                         if (m.t === "play") { mem.drift = 0; mem.driftSeq = R.state.seq; } // their last status may predate the skip
                         if (!(m.t === "play" && held)) beginHold(old, false, now, m.t === "seek" ? pub : null);
-                        emit(null, stateMsg(m.t, mem.name, now, pub));
+                        pressed(m.t);
                         break;
                     }
                     case "rate":
-                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host sets the speed" }); emit(pub, stateMsg("revert", "", now)); return; }
-                        if (!validRate(m.rate)) break;
+                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host sets the speed", ref: m.ref }); emit(pub, stateMsg("revert", "", now)); return; }
+                        if (!validRate(m.rate)) { emit(pub, { t: "denied", msg: "That speed isn't possible", ref: m.ref }); break; }
                     { // playing, scheduled like a start so everyone changes together (a start still to come starts at it)
                         const old = R.state;
                         if (!old.paused && !(now < old.at && !finite(old.prev))) {
@@ -402,7 +406,7 @@
                             if (t > now) R.state.prev = t <= old.at && finite(old.prev) ? old.prev : old.rate;
                         }
                         R.state = { ...R.state, rate: m.rate, seq: R.state.seq + 1 };
-                        emit(null, stateMsg("rate", mem.name, now, pub));
+                        pressed("rate");
                         break;
                     }
                     case "go": if ((isHost || R.mode === "shared") && R.hold) { if (R.hold.catchup) R.excused = R.hold.waiting.slice(); release(now); } break;
@@ -453,7 +457,7 @@
                     case "promote":
                         if (isHost && m.id !== R.host && R.members.has(m.id)) { R.host = m.id; sendRoom(now); emit(m.id, { t: "handoff" }); return "handoff"; }
                         break;
-                    case "resync": emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() })); break;
+                    case "resync": emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }, mem.lastPress ? { ref: mem.lastPress } : {})); break;
                     case "profile":
                         mem.avatar = (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined;
                         if (typeof m.name === "string" && m.name.trim()) mem.name = cleanName(m.name);
@@ -693,6 +697,12 @@
     const clockTrusted = () => clockChecked || !!(nl && nl.hosting());
     // your last play, pause, skip or speed until the room confirms it; a new connection may have lost it
     let unconfirmed = null;
+    // a play, pause, skip or speed change: the room sends its id back with what it caused
+    function sendPress(m) {
+        const ref = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        send({ ...m, ref });
+        unconfirmed = { type: m.t, pos: m.pos, rate: m.rate, ref, at: Clock.mono() };
+    }
     const resetClock = () => {
         clock.reset(); newClockSalt(); clockChecked = false;
         if (unconfirmed) { if (Clock.mono() - unconfirmed.at < 10000) unconfirmed.lost = true; else unconfirmed = null; }
@@ -983,13 +993,12 @@
                 if (wentOn) { positionedSeq = m.state.seq; note("the room went on without you: catching up from where you are"); }
                 note("room state:", m.action || "?", m.state.paused ? "paused" : "playing", "at", fmt(m.state.pos), m.by ? "by " + (m.byId === S.you ? "you" : "someone") : "");
                 const mine = m.byId === S.you;
-                if (mine) unconfirmed = null;
+                if (unconfirmed && m.ref === unconfirmed.ref) unconfirmed = null;
                 else if (unconfirmed && unconfirmed.lost && m.action === "sync") {
+                    // the sync names your last press the room got; none in a Nostr room: its hub may be new and not know
                     const u = unconfirmed; unconfirmed = null;
-                    const done = u.type === "pause" ? S.rs.paused : u.type === "play" ? !S.rs.paused
-                        : u.type === "seek" ? Math.abs(S.rs.pos - u.pos) < 1 : Math.abs((S.rs.rate || 1) - u.rate) < 0.001;
                     const what = { pause: "pause", play: "play", seek: "skip", rate: "speed change" }[u.type] || u.type;
-                    if (!done) { note("your", what, "was lost with the connection: the room never got it"); toast("Your " + what + " didn't reach the room. Try again.", true); }
+                    if (m.ref || !(S.session && S.session.nostr)) { note("your", what, "was lost with the connection: the room never got it"); toast("Your " + what + " didn't reach the room. Try again.", true); }
                 }
                 if (m.by && !mine && m.action && m.action !== "sync" && m.action !== "revert") {
                     const verbs = { play: "pressed play", pause: "paused", left: "left the player", away: "dropped out, paused for everyone", seek: "jumped to " + fmt(m.state.pos), media: "started " + ((S.room && S.room.media && S.room.media.title) || "a new title"), wait: "opened the title: waiting for them to load", catchup: "is behind: waiting for them to catch up", rate: "set the speed to " + (+(m.state.rate || 1).toFixed(2)) + "×" };
@@ -998,7 +1007,7 @@
                 enforce(true);
                 break;
             }
-            case "denied": unconfirmed = null; toast(m.msg || "Only the host controls playback", true); break;
+            case "denied": if (unconfirmed && m.ref === unconfirmed.ref) unconfirmed = null; toast(m.msg || "Only the host controls playback", true); break;
             case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
             case "error":
                 if (m.code === "password" && S.session && !S.session.nostr) needPassword(S.session, sentProof);
