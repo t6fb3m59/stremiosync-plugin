@@ -225,7 +225,26 @@
             if (!r || t !== r.t) reported.set(v, { t, at: performance.now() });
         } catch (e) { /* ignore */ }
     }
+    // Stremio Enhanced's mpv bridge reports its position in steps, and not at all once paused: ask mpv itself
+    // (the page's API: the one handed to plugins has no getProperty)
+    const mpvAPI = () => { const a = window.StremioEnhancedAPI; return a && typeof a.getProperty === "function" ? a : null; };
+    let mpvPos = null;
+    function mpvTime(v) {
+        const api = v.id === BRIDGE ? mpvAPI() : null;
+        if (!api) return null;
+        const now = performance.now(), seeking = seekingOf(v), playing = !v.paused && !seeking && readyOf(v) >= 3;
+        const state = (v.paused ? "p" : "") + (seeking ? "s" : "") + (playing ? "r" : "");
+        if (!mpvPos || mpvPos.v !== v || mpvPos.state !== state || now - mpvPos.at > (playing ? 50 : 250)) {
+            let t = NaN;
+            try { t = Number(api.getProperty("time-pos")); } catch (e) { /* no mpv */ }
+            mpvPos = Number.isFinite(t) ? { v, t, at: now, playing, state } : null;
+            if (!mpvPos) return null;
+        }
+        return mpvPos.playing ? mpvPos.t + (now - mpvPos.at) / 1000 * realRate(v) : mpvPos.t;
+    }
     function posOf(v) {
+        const m = mpvTime(v);
+        if (m !== null) return m;
         const f = frames.get(v);
         if (f && !v.paused && !v.seeking) {
             const age = performance.now() - f.at;
@@ -300,7 +319,18 @@
         // the room waits for us: play on (faster) up to its position
         if (catchingUp()) { catchUpTo(v, S.rs.pos); return; }
         catchupHalted = false;
-        if (!S.rs.paused && S.rs.at > now + 2) { awaitStart(v, now); return; }
+        noteFrame(v, now);
+        if (pauseMark && !markValid()) pauseMark = null;
+        // the room pauses: remember the frame we were on at that moment
+        if (S.rs.paused && !v.paused && carried() && !pauseMark) {
+            const f = frameAt(v, Math.min(S.rs.at, now), now);
+            if (f !== null) pauseMark = { frame: f, room: S.rs.pos };
+        }
+        if (!S.rs.paused && startedSeq !== S.rs.seq) {
+            const startAt = S.rs.at + (v.paused ? startShift(v) : 0);
+            if (startAt > now + 2) { awaitStart(v, now, startAt); return; }
+            startedSeq = S.rs.seq; pauseMark = null;
+        }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         // a seek to this spot is already on its way (the player still shows where it was)
         const seekUnderway = pending.pos !== null && Date.now() - pending.posAt < 5000 && Math.abs(pending.pos - exp) < 1;
@@ -330,20 +360,58 @@
     // and its loads start at whole seconds, so it's put exactly in place
     const pausedLimit = (v) => v.id === BRIDGE || v === mpvShell ? 0.1 : 0.4;
     // scheduled start: hold paused at the start and play at the agreed moment
-    let startTimer = null;
-    function awaitStart(v, now) {
+    let startTimer = null, startedSeq = null;
+    function awaitStart(v, now, at) {
         if (!v.paused) applyPlay(v, true);
         if (!carried() && Math.abs(posOf(v) - S.rs.pos) > pausedLimit(v)) applySeek(v, S.rs.pos);
-        const seq = S.rs.seq, at = S.rs.at;
-        if (startTimer && startTimer.seq === seq && Math.abs(startTimer.at - at) < 1) return;
+        const seq = S.rs.seq;
+        if (startTimer && startTimer.seq === seq && Math.abs(startTimer.at - at) < 20) return;
+        if (Math.abs(at - S.rs.at) >= 20) note("starting", (Math.abs(at - S.rs.at) / 1000).toFixed(2), "s", at > S.rs.at ? "after" : "before", "the room, to make up the slip from the pause");
         if (startTimer) clearTimeout(startTimer.id);
         startTimer = { seq, at, id: setTimeout(() => {
             startTimer = null;
             if (!S.rs || S.rs.paused || S.rs.seq !== seq) return;
+            startedSeq = seq; pauseMark = null;
             const p = getVideo();
             if (p && p.paused) { applyPlay(p, false); note("started together with the room"); settleAfterLoad(); } // a player can take a moment to start
             enforce(false);
         }, Math.max(0, at - now)) };
+    }
+
+    // our recent frames, to tell where we were when the room paused
+    let trail = [];
+    const frameNow = (v, now) => ({ v, t: now, p: posOf(v), play: !v.paused, ok: !seekingOf(v) && readyOf(v) >= 3 });
+    function noteFrame(v, now) {
+        if (trail.length && trail[trail.length - 1].v !== v) trail = [];
+        trail.push(frameNow(v, now));
+        while (trail.length > 2 && now - trail[0].t > 3000) trail.shift();
+    }
+    // our frame at local time t, worked out from the frames around it
+    function frameAt(v, t, now) {
+        const pts = trail.filter((x) => x.v === v).concat([frameNow(v, now)]);
+        for (let i = pts.length - 1; i > 0; i--) {
+            const a = pts[i - 1], b = pts[i];
+            if (a.t > t || t > b.t) continue;
+            const r = realRate(v) || 1, moved = b.p - a.p, span = b.t - a.t;
+            if (!a.ok || !b.ok || span <= 0 || moved < -0.02 || moved > span / 1000 * r * 1.5 + 0.1) return null;
+            if (!a.play && !b.play) return a.p;
+            if (a.play && b.play) return a.p + moved * (t - a.t) / span;
+            // it started or stopped in between: it played for as long as it moved
+            const ran = Math.max(0, moved) / r * 1000, from = a.play ? a.t : b.t - ran, to = a.play ? a.t + ran : b.t;
+            return a.p + Math.max(0, Math.min(t, to) - from) / 1000 * r;
+        }
+        return null;
+    }
+    // the frame we should hold through the room's pause: ours when it paused, so any gap we had stays
+    let pauseMark = null;
+    const markValid = () => !!(pauseMark && carried());
+    // a small slip from the pause (it reached us late, or the player was slow to stop): made up by starting a moment later or earlier
+    const SLIP_LIMIT = 0.5;
+    function startShift(v) {
+        if (!markValid()) return 0;
+        const slip = posOf(v) - pauseMark.frame - (S.rs.pos - pauseMark.room);
+        // under 0.05 s is within a frame or two: nothing to make up
+        return Math.abs(slip) >= 0.05 && Math.abs(slip) <= SLIP_LIMIT ? slip / (S.rs.rate || 1) * 1000 : 0;
     }
 
     const maxDiffNow = () => (inRoom() && S.room && S.room.maxDiff > 0 ? S.room.maxDiff : 0);
