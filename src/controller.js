@@ -6,8 +6,9 @@
     // the speed Stremio saved for this stream, which it restores after a load (none: it doesn't)
     const savedSpeed = async () => { const p = await coreState("player"); const x = p && p.streamState && p.streamState.playbackSpeed; return typeof x === "number" ? x : null; };
     const ctlActive = () => !!ctl && isPlayer();
-    // from here, falling behind is caught up rather than seeked
-    const startApplied = (d) => { if (d && d.controlled && S.rs && clockTrusted()) positionedSeq = S.rs.seq; };
+    // from here, falling behind is caught up rather than seeked; a paused load is checked like any paused player
+    // (mpv starts at whole seconds)
+    const startApplied = (d) => { if (d && d.controlled && !d.paused && S.rs && clockTrusted()) positionedSeq = S.rs.seq; };
     function adoptController(obj, fn) {
         // the next episode reuses the controller, already wrapped: keep its wrapper
         if (fn && fn.__stremiosyncOrig) { ctl = obj; ctlDispatch = fn.__stremiosyncOrig; return; }
@@ -81,7 +82,8 @@
         // already through the room's rules: the controller handing it to its inner player
         if (ourCommand || inStremioCommand || !action || typeof action !== "object") return pass(action);
         try {
-            if (action.type === "command" && action.commandName === "load") { loadedAt = Date.now(); return pass(startCommand(action)); }
+            // a load replaces any seek still on its way, and where it put the player
+            if (action.type === "command" && action.commandName === "load") { loadedAt = Date.now(); pending.pos = null; positionedSeq = null; return pass(startCommand(action)); }
             if (action.type !== "setProp") return pass(action);
             const name = action.propName, val = action.propValue;
             if (name === "playbackSpeed") {

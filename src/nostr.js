@@ -978,7 +978,7 @@
                 // the room went on during our catch-up: keep catching up from here
                 const wentOn = !!(S.rs && S.rs.catchup && (S.rs.waiting || []).includes(S.you) && !m.state.paused && (m.action === "resume" || m.action === "play"));
                 // a pause, play, hold or resync leaves the room where it was: whoever was in place stays so
-                const keep = !!(carried() && m.action !== "media" && Math.abs(m.state.pos - expectedAt(S.rs, m.state.at)) < 0.5);
+                const keep = !!(carried() && m.action !== "media" && m.action !== "seek" && Math.abs(m.state.pos - expectedAt(S.rs, m.state.at)) < 0.5);
                 // a skip's hold, still so when the same state comes again (a resync)
                 const skipSeq = S.rs && S.rs.hold && S.rs.skip ? S.rs.seq : null;
                 const myStart = !!(S.rs && S.rs.starting);

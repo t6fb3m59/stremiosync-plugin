@@ -361,7 +361,7 @@
             applySeek(v, exp);
             catchupOff(v);
         } else {
-            if (Math.abs(drift) <= bigLimit) positionedSeq = S.rs.seq;
+            if (Math.abs(drift) <= bigLimit && !seekUnderway) positionedSeq = S.rs.seq;
             catchup(v, S.rs.paused || buffering ? 0 : drift, now, base);
         }
         // the room's pace, unless catch-up is adjusting the speed
