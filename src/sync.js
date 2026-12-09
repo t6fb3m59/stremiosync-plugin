@@ -264,6 +264,9 @@
         hooked.add(v);
         watchFrames(v);
         v.addEventListener("timeupdate", () => noteReport(v));
+        for (const n of ["seeked", "loadeddata"]) v.addEventListener(n, () => loaded.add(v));
+        v.addEventListener("playing", () => loaded.delete(v));
+        if (v.paused) loaded.add(v);
         v.addEventListener("waiting", () => { loadingAt = Clock.mono(); });
         // no frame callbacks: sample every animation frame instead
         if (v.id === BRIDGE || typeof v.requestVideoFrameCallback !== "function") {
@@ -337,7 +340,7 @@
             const startAt = S.rs.at + (v.paused ? startShift(v) - startLagOf(v) : 0);
             if (startAt > now + 2) { awaitStart(v, now, startAt); return; }
             startedSeq = S.rs.seq;
-            if (v.paused) startProbe = { v, t0: now, p0: posOf(v) };
+            if (v.paused) startProbe = { v, k: startKind(v), t0: now, p0: posOf(v) };
         }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         // a seek to this spot is already on its way (the player still shows where it was)
@@ -383,16 +386,36 @@
             if (!S.rs || S.rs.paused || S.rs.seq !== seq) return;
             startedSeq = seq;
             const p = getVideo();
-            if (p && p.paused) { applyPlay(p, false); startProbe = { v: p, t0: Clock.mono(), p0: posOf(p) }; note("started together with the room"); }
+            if (p && p.paused) { const k = startKind(p); applyPlay(p, false); startProbe = { v: p, k, t0: Clock.mono(), p0: posOf(p) }; note("started together with the room"); }
             enforce(false);
         }, Math.max(0, at - now)) };
     }
 
+    // a learned delay per kind of player: the median of its last 5 measurements, so one odd start or stop doesn't move it
+    function learned(key) {
+        let m = {};
+        try { m = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { /* none yet */ }
+        const of = (k) => [].concat(m[k] === undefined ? [] : m[k]).filter((n) => typeof n === "number" && isFinite(n) && n >= 0);
+        return {
+            get(k, def) {
+                const a = of(k).sort((x, y) => x - y), h = a.length >> 1;
+                return !a.length ? def : Math.round(a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2);
+            },
+            add(k, n) {
+                m[k] = of(k).slice(-4).concat([Math.round(n)]);
+                try { localStorage.setItem(key, JSON.stringify(m)); } catch (e) { /* ignore */ }
+            },
+        };
+    }
     // how late this player starts moving after it's told to play: starts are sent that much early
-    const START_LAG_KEY = "stremiosync-start-lag";
-    let startLags = {}, startProbe = null;
-    try { startLags = JSON.parse(localStorage.getItem(START_LAG_KEY)) || {}; } catch (e) { /* none yet */ }
-    const startLagOf = (v) => { const n = startLags[lagKind(v)]; return typeof n === "number" && isFinite(n) && n >= 0 ? n : 0; };
+    const startLags = learned("stremiosync-start-lag");
+    let startProbe = null;
+    // starts right after a load (a skip, a new title) take longer than starts from a pause: learned apart
+    const loaded = new WeakSet();
+    const startKind = (v) => lagKind(v) + (loaded.has(v) ? ":load" : "");
+    const startLagOf = (v, k = startKind(v)) => startLags.get(k, 0);
+    // the room's lead has to cover either
+    const startLagMax = (v) => Math.max(startLagOf(v, lagKind(v)), startLagOf(v, lagKind(v) + ":load"));
     function checkStartLag(v, now) {
         const p = startProbe;
         if (!p) return;
@@ -411,17 +434,16 @@
         const raw = (now - p.t0) - (posOf(v) - p.p0) / r * 1000;
         if (!(raw > -50 && raw < 1000)) return;
         // under 0 is measurement noise
-        const lag = Math.max(0, raw), k = lagKind(v), next = Math.round(startLags[k] === undefined ? lag : (startLagOf(v) + lag) / 2);
-        startLags[k] = next;
-        try { localStorage.setItem(START_LAG_KEY, JSON.stringify(startLags)); } catch (e) { /* ignore */ }
-        note("starts take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
+        const lag = Math.max(0, raw), k = p.k;
+        startLags.add(k, lag);
+        const next = startLagOf(v, k);
+        note("starts", k.endsWith(":load") ? "after a load" : "from a pause", "take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
     }
 
     // how far this player runs on after it's told to stop: timed stops are sent that much early
-    const STOP_LAG_KEY = "stremiosync-stop-lag";
-    let stopLags = {}, stopProbe = null;
-    try { stopLags = JSON.parse(localStorage.getItem(STOP_LAG_KEY)) || {}; } catch (e) { /* none yet */ }
-    const stopLagOf = (v) => { const n = stopLags[lagKind(v)]; return typeof n === "number" && isFinite(n) && n >= 0 ? n : 0; };
+    const stopLags = learned("stremiosync-stop-lag");
+    let stopProbe = null;
+    const stopLagOf = (v) => stopLags.get(lagKind(v), 0);
     function checkStopLag(v, now) {
         const p = stopProbe;
         if (!p) return;
@@ -434,9 +456,9 @@
         stopProbe = null;
         const raw = (last.p - p.p0) / p.r * 1000;
         if (!(raw > -20 && raw < 1000)) return;
-        const lag = Math.max(0, raw), k = lagKind(v), next = Math.round(stopLags[k] === undefined ? lag : (stopLagOf(v) + lag) / 2);
-        stopLags[k] = next;
-        try { localStorage.setItem(STOP_LAG_KEY, JSON.stringify(stopLags)); } catch (e) { /* ignore */ }
+        const lag = Math.max(0, raw);
+        stopLags.add(lagKind(v), lag);
+        const next = stopLagOf(v);
         note("stops take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
     }
 
@@ -477,10 +499,10 @@
     const LAG_KEY = "stremiosync-rate-lag";
     // until this player has been measured: what Stremio Enhanced's mpv and the web player typically take
     const LAG_START = { mpv: 250, web: 75 };
-    let rateLags = {}, loadingAt = 0;
-    try { rateLags = JSON.parse(localStorage.getItem(LAG_KEY)) || {}; } catch (e) { /* none yet */ }
+    const rateLags = learned(LAG_KEY);
+    let loadingAt = 0;
     const lagKind = (v) => (v.id === BRIDGE ? "mpv" : "web");
-    const lagOf = (v) => { const k = lagKind(v), n = rateLags[k]; return typeof n === "number" && isFinite(n) && n >= 0 ? n : LAG_START[k]; };
+    const lagOf = (v) => rateLags.get(lagKind(v), LAG_START[lagKind(v)]);
     const paceNow = (v, now) => (S.rs.prev > 0 && now < S.rs.at - lagOf(v) ? S.rs.prev : S.rs.rate || 1);
     let rateTimer = null, lagProbe = null;
     function awaitRate(v, now) {
@@ -506,10 +528,10 @@
         lagProbe = null;
         const raw = ((posOf(v) - p.p0) - (now - p.t0) / 1000 * p.to) / (p.from - p.to) * 1000;
         if (!(raw > -50 && raw < 1000)) return;
-        // the first measurement replaces the starting value; later ones are averaged in
-        const lag = Math.max(0, raw), k = lagKind(v), next = Math.round(rateLags[k] === undefined ? lag : (lagOf(v) + lag) / 2);
-        rateLags[k] = next;
-        try { localStorage.setItem(LAG_KEY, JSON.stringify(rateLags)); } catch (e) { /* ignore */ }
+        // the first measurement replaces the starting value
+        const lag = Math.max(0, raw);
+        rateLags.add(lagKind(v), lag);
+        const next = lagOf(v);
         note("speed changes take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
     }
 

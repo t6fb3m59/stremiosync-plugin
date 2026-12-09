@@ -280,7 +280,7 @@
             send({
                 t: "status", key, inPlayer: !!key && notice !== true, paused: v ? !!v.paused : true,
                 buf: !!v && (readyOf(v) < 3 || notice === true),
-                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(), sl: v ? lagOf(v) : undefined, pl: v ? startLagOf(v) : undefined, hl: v ? stopLagOf(v) : undefined,
+                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(), sl: v ? lagOf(v) : undefined, pl: v ? startLagMax(v) : undefined, hl: v ? stopLagOf(v) : undefined,
                 dur: v && notice !== true && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
                 rdy: inPlace ? S.rs.seq : undefined,
                 pick: pickingNow,
