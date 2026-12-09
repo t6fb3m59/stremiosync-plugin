@@ -954,8 +954,9 @@
                 const myStart = !!(S.rs && S.rs.starting);
                 S.rs = m.state;
                 if (S.rs.hold && (m.action === "seek" || S.rs.seq === skipSeq)) S.rs.skip = true;
-                // our own start, still to come
-                if (myStart && (!m.by || m.byId === S.you) && !S.rs.paused && S.rs.at > Clock.mono()) S.rs.starting = true;
+                // our own start, or a skip's, still to come: the film was playing for us
+                const startToCome = !S.rs.hold && !S.rs.paused && S.rs.at > Clock.mono();
+                if (startToCome && ((myStart && (!m.by || m.byId === S.you)) || (skipSeq !== null && m.action === "resume"))) S.rs.starting = true;
                 rsAt = ++arrivals;
                 if (Array.isArray(m.waiting)) S.rs.waiting = m.waiting;
                 if (keep) positionedSeq = m.state.seq;
