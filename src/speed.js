@@ -68,6 +68,7 @@
         const now = Clock.mono();
         note("your player: speed", x + "x → sent to the room");
         send({ t: "rate", pos: expectedPos(now), at: now, rate: x });
+        unconfirmed = { type: "rate", rate: x, at: now };
         return keep;
     }
 
@@ -117,6 +118,7 @@
         const rate = (S.rs && S.rs.rate) || 1;
         note("your", type, "at", fmt(pos), "→ sent to the room", isHost() ? "(as host)" : "");
         send({ t: type, pos, at: now, rate });
+        unconfirmed = { type, pos, rate, at: now };
         // a pause is scheduled by the room: we play on until it comes
         if (type === "pause" && !roomPaused && !startToCome) {
             const seq = S.rs && S.rs.seq;
@@ -144,7 +146,7 @@
     // loaded and in place for the room's current state
     function inPlaceFor(v, now) {
         const roomPaused = !!S.rs && S.rs.paused && !(S.rs.at > now);
-        if (!v || !S.rs || !sameMedia() || betweenStreams(v) || atEnd(v) || !!v.paused !== roomPaused || noticeVideo(v) === true) return false;
+        if (!v || !S.rs || !sameMedia() || !clockTrusted() || betweenStreams(v) || atEnd(v) || !!v.paused !== roomPaused || noticeVideo(v) === true) return false;
         const off = posOf(v) - expectedPos(now);
         // since the room last moved: behind by what it allows, we catch up; ahead, we ease back (further ahead is seeked once playing)
         if (Math.abs(off) > 1.0 && !(carried() && (off < 0 ? -off <= owedLimit() : off <= Math.max(1.0, catchupAt() + 2)))) return false;

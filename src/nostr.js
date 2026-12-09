@@ -227,7 +227,8 @@
                 if (d) { m.room = d; lastRoom = now; }
                 return m;
             };
-            const emit = (to, m) => out(to, m);
+            // to one member: marked as answering their latest hello, so they can tell it from an old copy a relay kept
+            const emit = (to, m) => { const mem = to && R.members.get(to); out(to, mem && mem.n ? { ...m, n: mem.n } : m); };
             const sendRoom = (now) => { const d = takeDelta(); if (d) { lastRoom = now || 0; emit(null, d); } };
             // schedule plays far enough ahead to reach the slowest member and for their player to start
             function startLead(kind) {
@@ -342,7 +343,7 @@
                 if (m.t === "hello") {
                     if (m.v !== PROTO_V) { emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
                     if (!mem && R.members.size >= MAX_MEMBERS) { emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
-                    mem = { id: pub, name: cleanName(m.name), order: mem ? mem.order : ++order, lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
+                    mem = { id: pub, name: cleanName(m.name), n: typeof m.n === "string" ? m.n.slice(0, 32) : "", order: mem ? mem.order : ++order, lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
                         avatar: (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined };
                     R.members.set(pub, mem);
                     emit(pub, { t: "welcome", you: pub, room: code, v: PROTO_V, srv: now });
@@ -518,13 +519,23 @@
                 if (!hub) { publish({ k: "c", m }); return; }
                 later(() => { if (hub && hub.handle(keys.kp.pub, m, Clock.mono()) === "handoff") stepDown(); });
             }
-            function sayHello() { if (hello) { lastHello = Clock.mono(); toHub(hello); } }
+            // a fresh mark each time: only what answers one of ours counts, not an old copy a relay still has
+            const myHellos = new Map(); // mark -> when sent
+            function sayHello() {
+                if (!hello) return;
+                hello.n = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+                lastHello = Clock.mono();
+                myHellos.set(hello.n, lastHello);
+                if (myHellos.size > 5) myHellos.delete(myHellos.keys().next().value);
+                toHub(hello);
+            }
             function deliver(m) {
                 if (closed || !m) return;
-                if (m.t === "beat") { if (welcomed && m.seq > lastSeq) toHub({ t: "resync" }); h.message(m); return; }
-                if (m.t === "rejoin") { sayHello(); return; }
+                if (m.t === "beat") { if (!welcomed) return; if (m.seq > lastSeq) toHub({ t: "resync" }); h.message(m); return; }
+                if (m.t === "rejoin") { welcomed = false; sayHello(); return; }
                 if (m.t === "handoff") { becomeHost(epoch + 1, null, true); return; }
-                if (m.t === "welcome") welcomed = true;
+                // the first answer to any of our hellos (one resent before the answer came gets one too)
+                if (m.t === "welcome") { if (welcomed || !myHellos.has(m.n)) return; helloAt = myHellos.get(m.n); welcomed = true; }
                 else if (!welcomed && m.t !== "error") return;
                 if (m.t === "state" && m.state) {
                     if (m.state.seq < lastSeq && !/^(sync|revert|media)$/.test(m.action)) return; // late copy from a slower relay
@@ -571,6 +582,7 @@
                     return;
                 }
                 if (p.k !== "h" || (p.to && p.to !== keys.kp.pub)) return;
+                if (p.to && p.m.n !== undefined && !myHellos.has(p.m.n)) return;
                 staleHost = null;
                 // the host would find ours too old
                 if (-age > T.maxAge - 10) { fatal(clockOff(-age, "behind")); return; }
@@ -676,10 +688,18 @@
     const newClockSalt = () => { clockSalt = 1e11 + Math.floor(Math.random() * 9e11); };
     newClockSalt();
     const clockCheck = () => Clock.mono() + clockSalt;
-    const resetClock = () => { clock.reset(); newClockSalt(); };
+    // a clock check has answered since the last reset (the welcome alone is too rough to place a player by)
+    let clockChecked = false;
+    const clockTrusted = () => clockChecked || !!(nl && nl.hosting());
+    // your last play, pause, skip or speed until the room confirms it; a new connection may have lost it
+    let unconfirmed = null;
+    const resetClock = () => {
+        clock.reset(); newClockSalt(); clockChecked = false;
+        if (unconfirmed) { if (Clock.mono() - unconfirmed.at < 10000) unconfirmed.lost = true; else unconfirmed = null; }
+    };
     function onPong(m) {
         const t3 = Clock.mono(), r = typeof m.r === "number" ? m.r : m.s, t0 = m.c - clockSalt;
-        if (clock.add(t0, r, m.s, t3)) S.rtt = Math.round(t3 - t0 - (m.s - r));
+        if (clock.add(t0, r, m.s, t3)) { S.rtt = Math.round(t3 - t0 - (m.s - r)); clockChecked = true; }
     }
 
     // ID per server and room so rooms can't be linked; random when creating
@@ -914,7 +934,7 @@
                 if (m.room) takeRoom(m.room);
                 const t3 = Clock.mono(), mine = m.clk && S.you && m.clk[S.you];
                 if (Array.isArray(mine) && !(nl && nl.hosting())) {
-                    for (const x of mine) if (Array.isArray(x) && clock.add(x[0] - clockSalt, x[1], m.s, t3)) S.rtt = Math.round(t3 - (x[0] - clockSalt) - (m.s - x[1]));
+                    for (const x of mine) if (Array.isArray(x) && clock.add(x[0] - clockSalt, x[1], m.s, t3)) { S.rtt = Math.round(t3 - (x[0] - clockSalt) - (m.s - x[1])); clockChecked = true; }
                     if (S.rs && typeof S.rs.rat === "number") S.rs.at = clock.toLocal(S.rs.rat);
                 }
                 if (S.room && typeof m.rv === "number" && m.rv > roomRv && !roomGapSince) roomGapSince = t3;
@@ -963,6 +983,14 @@
                 if (wentOn) { positionedSeq = m.state.seq; note("the room went on without you: catching up from where you are"); }
                 note("room state:", m.action || "?", m.state.paused ? "paused" : "playing", "at", fmt(m.state.pos), m.by ? "by " + (m.byId === S.you ? "you" : "someone") : "");
                 const mine = m.byId === S.you;
+                if (mine) unconfirmed = null;
+                else if (unconfirmed && unconfirmed.lost && m.action === "sync") {
+                    const u = unconfirmed; unconfirmed = null;
+                    const done = u.type === "pause" ? S.rs.paused : u.type === "play" ? !S.rs.paused
+                        : u.type === "seek" ? Math.abs(S.rs.pos - u.pos) < 1 : Math.abs((S.rs.rate || 1) - u.rate) < 0.001;
+                    const what = { pause: "pause", play: "play", seek: "skip", rate: "speed change" }[u.type] || u.type;
+                    if (!done) { note("your", what, "was lost with the connection: the room never got it"); toast("Your " + what + " didn't reach the room. Try again.", true); }
+                }
                 if (m.by && !mine && m.action && m.action !== "sync" && m.action !== "revert") {
                     const verbs = { play: "pressed play", pause: "paused", left: "left the player", away: "dropped out, paused for everyone", seek: "jumped to " + fmt(m.state.pos), media: "started " + ((S.room && S.room.media && S.room.media.title) || "a new title"), wait: "opened the title: waiting for them to load", catchup: "is behind: waiting for them to catch up", rate: "set the speed to " + (+(m.state.rate || 1).toFixed(2)) + "×" };
                     if (verbs[m.action]) toast(m.by + " " + verbs[m.action]);
@@ -970,7 +998,7 @@
                 enforce(true);
                 break;
             }
-            case "denied": toast(m.msg || "Only the host controls playback", true); break;
+            case "denied": unconfirmed = null; toast(m.msg || "Only the host controls playback", true); break;
             case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
             case "error":
                 if (m.code === "password" && S.session && !S.session.nostr) needPassword(S.session, sentProof);

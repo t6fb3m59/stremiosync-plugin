@@ -1,12 +1,13 @@
     // --- Stremio's player controller
     // every player command goes through its dispatch; in a room we wrap it and let commands through, change them or drop them
     let ctl = null, ctlDispatch = null, ourCommand = false, inStremioCommand = false, ourTimeWrite = false;
-    let loadedAt = 0, lastInputAt = 0;
+    let loadedAt = 0;
     const stremioWants = { speed: null };
-    ["pointerdown", "keydown"].forEach((t) => window.addEventListener(t, (e) => { if (e.isTrusted) lastInputAt = Date.now(); }, true));
+    // the speed Stremio saved for this stream, which it restores after a load (none: it doesn't)
+    const savedSpeed = async () => { const p = await coreState("player"); const x = p && p.streamState && p.streamState.playbackSpeed; return typeof x === "number" ? x : null; };
     const ctlActive = () => !!ctl && isPlayer();
     // from here, falling behind is caught up rather than seeked
-    const startApplied = (d) => { if (d && d.controlled && S.rs) positionedSeq = S.rs.seq; };
+    const startApplied = (d) => { if (d && d.controlled && S.rs && clockTrusted()) positionedSeq = S.rs.seq; };
     function adoptController(obj, fn) {
         // the next episode reuses the controller, already wrapped: keep its wrapper
         if (fn && fn.__stremiosyncOrig) { ctl = obj; ctlDispatch = fn.__stremiosyncOrig; return; }
@@ -84,15 +85,25 @@
             if (action.type !== "setProp") return pass(action);
             const name = action.propName, val = action.propValue;
             if (name === "playbackSpeed") {
-                // the first speed after a load is Stremio restoring its saved speed; use the room's pace instead
-                const restore = !!loadedAt && lastInputAt < loadedAt;
+                const first = !!loadedAt;
                 loadedAt = 0;
-                if (!restore) stremioWants.speed = val;
-                if (!roomGate()) return pass(action);
-                if (restore) return pass(Object.assign({}, action, { propValue: S.rs.rate || 1 }));
-                const r = userRate(val, getVideo());
-                if (r === null || r === val) return pass(action);
-                return pass(Object.assign({}, action, { propValue: r }));
+                if (!first) {
+                    stremioWants.speed = val;
+                    if (!roomGate()) return pass(action);
+                    const r = userRate(val, getVideo());
+                    return pass(r === null || r === val ? action : Object.assign({}, action, { propValue: r }));
+                }
+                // the first after a load may be Stremio restoring this stream's saved speed: core says which
+                const restored = savedSpeed().then((x) => x !== null && Math.abs(x - val) < 0.001, () => false);
+                if (!roomGate()) { restored.then((r) => { if (!r) stremioWants.speed = val; }); return pass(action); }
+                restored.then((r) => {
+                    if (!roomGate()) { stremioCommand("playbackSpeed", val); return; }
+                    // a restore gets the room's pace; your own change goes through the room's rules
+                    if (!r) stremioWants.speed = val;
+                    const x = r ? S.rs.rate || 1 : userRate(val, getVideo());
+                    stremioCommand("playbackSpeed", x === null ? val : x);
+                });
+                return undefined;
             }
             if (name !== "paused" && name !== "time") return pass(action);
             if (!roomGate()) return pass(action);

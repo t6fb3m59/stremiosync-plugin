@@ -318,7 +318,7 @@
         const v = getVideo();
         if (!v || !S.rs || !inRoom() || !sameMedia()) return;
         currentVisit();
-        if (hostStarting()) return;
+        if (hostStarting() || !clockTrusted()) return;
         if (betweenStreams(v) || atEnd(v)) return;
         const now = Clock.mono();
         const exp = expectedPos(now);
