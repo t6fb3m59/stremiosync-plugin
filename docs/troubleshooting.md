@@ -12,6 +12,8 @@
 
 **The Watch together button doesn't appear.** In Stremio Enhanced → Settings → Plugins, make sure StremioSync is switched on, then restart Stremio.
 
+**"This stream played your add-on's notice video".** Your debrid service doesn't have the file ready yet (or the add-on hit an error or a limit), so the add-on played its short notice video instead. The room isn't told about it and doesn't wait for you. Open the stream again once the file is ready.
+
 **Toasts appear but someone's player doesn't follow.** Their plugin can't control their player. Check `StremioSyncDebug().player` on their side:
 - `none` while watching: an unsupported setup. External players (VLC, mpv) can't be synced; switch to the built-in player or the built-in mpv, then reopen the stream. See [Supported players](../README.md#supported-players).
 - `mpv-shell` / `mpv-bridge` / `html5` with `sameMedia: false`: they're on a different title. Click **Open host's title** and play it.
