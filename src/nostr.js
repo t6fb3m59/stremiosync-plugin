@@ -18,7 +18,7 @@
             relaySilent: 5000,
             beat: 2000,
             maxLead: 300, maxRateLead: 500, startMargin: 30, defaultDelay: 60, // same as the server
-            holdMax: 30000,
+            holdMax: 30000, skipHold: 500, // skipHold: a skip in a room that doesn't wait starts this long after the skipper has loaded
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
             maxAge: 300, // seconds: older events are dropped as replays; clocks can be this far apart
@@ -248,7 +248,9 @@
             // pause when a covered member drops out (leaving near the end counts as finishing)
             function dropout(pub, name, heard, now, dur) {
                 const covered = R.pauseWhen === "anyone" || (R.pauseWhen === "host" && pub === R.host);
-                if (!covered || R.state.paused || !R.media.key) return;
+                if (!covered || (R.state.paused && !R.state.brief) || !R.media.key) return;
+                // a skip's short hold becomes a pause
+                if (R.state.brief) { R.hold = null; const { hold, brief, ...st } = R.state; R.state = st; }
                 const at = R.state.at <= heard ? Math.min(heard, now) : now;
                 if (dur > 0 && expected(R.state, at) >= dur - 10) return;
                 R.state = { ...settled(R.state), pos: clampPos(expected(R.state, at)), paused: true, at: now, seq: R.state.seq + 1 };
@@ -267,9 +269,10 @@
                 checkHold(now);
             }
             // "wait for everyone": hold until all players have loaded (alone: always, for your own player)
-            // a play from a pause always waits for whoever is still loading the spot
-            function beginHold(old, fresh, now) {
-                if (R.state.paused || !(R.wait || R.members.size <= 1 || (old.paused && !fresh))) return false;
+            // a play from a pause always waits for whoever is still loading the spot; otherwise a skip holds briefly
+            function beginHold(old, fresh, now, skipper) {
+                const full = R.wait || R.members.size <= 1 || (old.paused && !fresh);
+                if (R.state.paused || !(full || skipper)) return false;
                 const pos = clampPos(expected(R.state, now));
                 const sameSpot = !fresh && Math.abs(pos - expected(old, now)) < 1;
                 // members already loaded at this spot (by a status since the last jump) aren't waited for
@@ -278,16 +281,16 @@
                 const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer || m.follow : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
                 if (!waiting.length) return false;
-                R.state = { ...settled(R.state), pos, at: now, paused: true, hold: true };
-                R.hold = { waiting, since: now, catchup: false };
+                R.state = { ...settled(R.state), pos, at: now, paused: true, hold: true, ...(full ? {} : { brief: true }) };
+                R.hold = { waiting, since: now, catchup: false, skipper: full ? null : skipper };
                 dirty = true;
                 return true;
             }
-            function release(now) {
+            function release(now, at) {
                 if (!R.hold) return;
                 R.hold = null;
-                const { hold, catchup, ...st } = settled(R.state);
-                R.state = { ...st, paused: false, at: now + startLead(), seq: st.seq + 1 };
+                const { hold, catchup, brief, ...st } = settled(R.state);
+                R.state = { ...st, paused: false, at: at || now + startLead(), seq: st.seq + 1 };
                 dirty = true;
                 emit(null, stateMsg("resume", "", now));
             }
@@ -299,6 +302,8 @@
                 const picking = R.hold.waiting.some((id) => { const m = R.members.get(id); return !!(m && m.picking); });
                 const limit = R.hold.catchup ? Infinity : picking ? T.holdPickMax : T.holdMax;
                 if (!R.hold.waiting.length || now - R.hold.since > limit) release(now);
+                // the skipper has loaded: start shortly, with whoever has loaded by then
+                else if (R.hold.skipper && !R.hold.waiting.includes(R.hold.skipper)) release(now, now + Math.max(startLead(), T.skipHold));
             }
             // "max time difference": wait for anyone too far behind
             function checkDiff(pub, name, at, now) {
@@ -350,14 +355,14 @@
                         const old = R.state, prev = R.hold, held = !!prev;
                         R.hold = null;
                         R.excused = prev && prev.catchup && m.t === "play" ? prev.waiting.slice() : [];
-                        const { hold, catchup, ...st } = settled(old);
+                        const { hold, catchup, brief, ...st } = settled(old);
                         R.state = { ...st, paused: m.t === "play" ? false : m.t === "pause" ? true : old.paused && !held };
                         if (validRate(m.rate)) R.state.rate = m.rate;
                         R.state.pos = clampPos(m.pos); R.state.at = m.t === "play" ? now + startLead() : at; R.state.seq++;
                         if (held || prev) dirty = true;
                         if (Math.abs(R.state.pos - expected(old, now)) >= 1) R.movedSeq = R.state.seq;
                         if (m.t === "play") { mem.drift = 0; mem.driftSeq = R.state.seq; } // their last status may predate the skip
-                        if (!(m.t === "play" && held)) beginHold(old, false, now);
+                        if (!(m.t === "play" && held)) beginHold(old, false, now, m.t === "seek" ? pub : null);
                         emit(null, stateMsg(m.t, mem.name, now, pub));
                         break;
                     }
@@ -917,9 +922,6 @@
             case "state": {
                 // the room went on during our catch-up: keep catching up from here
                 const wentOn = !!(S.rs && S.rs.catchup && (S.rs.waiting || []).includes(S.you) && !m.state.paused && (m.action === "resume" || m.action === "play"));
-                // alone, the room just waited for our own player: close what's left of the load
-                const solo = !((S.room && S.room.members) || []).some((x) => x.id !== S.you);
-                if (solo && m.action === "resume" && S.rs && S.rs.hold && !S.rs.catchup) settleAfterLoad();
                 // a pause, play, hold or resync leaves the room where it was: whoever was in place stays so
                 const keep = !!(carried() && m.action !== "media" && Math.abs(m.state.pos - expectedAt(S.rs, m.state.at)) < 0.5);
                 S.rs = m.state;

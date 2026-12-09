@@ -148,7 +148,7 @@
             what = `<div class="now" title="${esc(rm.title)}">${esc(rm.title || "A title")}</div>`;
             const bit = (icon, tip, text = "") => `<span class="bit" title="${tip}" aria-label="${tip}">${icon}${esc(text)}</span>`;
             const at = S.rs ? fmt(expectedPos(Clock.mono())) : "";
-            const bits = !S.rs ? [] : S.rs.hold ? [`<span>${S.rs.catchup ? "Waiting for someone to catch up at " : "Waiting for everyone to load at "}${esc(at)}</span>`]
+            const bits = !S.rs ? [] : shownHold() ? [`<span>${S.rs.catchup ? "Waiting for someone to catch up at " : "Waiting for everyone to load at "}${esc(at)}</span>`]
                 : [S.rs.paused ? bit(ICON.pause, "Paused", at) : bit(ICON.play, "Playing", at)];
             if (host && !host.inPlayer && host.id !== S.you) bits.push(bit(ICON.away, "The host isn't watching"));
             const same = sameFileAsHost();
@@ -159,7 +159,7 @@
         let open = rm && titlePage(rm.key) && mediaKey() !== rm.key && (cant || !onTitlePage(rm.key))
             ? `<button class="btn${cant ? " ghost" : ""}" data-a="open"${cant ? " disabled" : ""} title="${cant ? "None of your add-ons can open this title" : "Opens it in your Stremio and plays it from your own sources"}">${isHost() ? "Back to the room's title" : "Open host's title"}</button>` : "";
         if (cant) open += `<div class="note">None of your add-ons can open this title.</div>`;
-        if (S.rs && S.rs.hold && canControl() && ((S.room && S.room.waiting) || []).length)
+        if (shownHold() && canControl() && ((S.room && S.room.waiting) || []).length)
             open += `<button class="btn ghost" data-a="go" title="Start playing now; whoever is still loading catches up">Start now</button>`;
         setHTML(root.getElementById("nowTitle"), what);
         setHTML(root.getElementById("nowHow"), how ? `<div class="note how">${how.startsWith("<") ? how : esc(how)}</div>` : "");
@@ -188,7 +188,7 @@
         setHTML(root.getElementById("mems"), list.map((m) => {
             // an icon per state, explained on hover
             const drift = typeof m.drift === "number" && Math.abs(m.drift) >= 0.15 ? m.drift : null;
-            const waited = S.rs && S.rs.hold && ((S.room && S.room.waiting) || []).includes(m.id);
+            const waited = shownHold() && ((S.room && S.room.waiting) || []).includes(m.id);
             const [icon, tip, extra, cls] = waited ? (S.rs.catchup ? [ICON.ahead, "Catching up: the room waits for them"] : m.pick ? [ICON.pick, "Choosing a source: the room waits for them"] : [ICON.wait, "Loading: the room waits for them"]).concat("", " wait")
                 : m.cant ? [ICON.cant, "None of their add-ons can open this title"]
                 : m.pick ? [ICON.pick, "Choosing a source"]

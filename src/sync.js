@@ -322,6 +322,7 @@
         catchupHalted = false;
         noteFrame(v, now);
         checkLag(v, now);
+        checkStartLag(v, now);
         if (pauseMark && !carried()) pauseMark = null;
         // the room pauses: where we were at that moment says how far behind we are
         if (S.rs.paused && !v.paused && carried() && !pauseMark) {
@@ -334,11 +335,9 @@
         }
         // a speed change isn't a start
         if (!S.rs.paused && startedSeq !== S.rs.seq && !(S.rs.prev > 0)) {
-            const startAt = S.rs.at + (v.paused ? startShift(v) : 0);
+            const startAt = S.rs.at + (v.paused ? startShift(v) - startLagOf(v) : 0);
             if (startAt > now + 2) { awaitStart(v, now, startAt); return; }
             startedSeq = S.rs.seq; pauseMark = null;
-            // starting now (early, to close our gap): what's left is caught up as after a timed start
-            if (v.paused) settleAfterLoad();
         }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         // a seek to this spot is already on its way (the player still shows where it was)
@@ -383,9 +382,34 @@
             if (!S.rs || S.rs.paused || S.rs.seq !== seq) return;
             startedSeq = seq; pauseMark = null;
             const p = getVideo();
-            if (p && p.paused) { applyPlay(p, false); note("started together with the room"); settleAfterLoad(); } // a player can take a moment to start
+            if (p && p.paused) { applyPlay(p, false); startProbe = { v: p, t0: Clock.mono(), p0: posOf(p) }; note("started together with the room"); }
             enforce(false);
         }, Math.max(0, at - now)) };
+    }
+
+    // how late this player starts moving after it's told to play: starts are sent that much early
+    const START_LAG_KEY = "stremiosync-start-lag";
+    let startLags = {}, startProbe = null;
+    try { startLags = JSON.parse(localStorage.getItem(START_LAG_KEY)) || {}; } catch (e) { /* none yet */ }
+    const startLagOf = (v) => { const n = startLags[lagKind(v)]; return typeof n === "number" && isFinite(n) && n >= 0 ? n : 0; };
+    function checkStartLag(v, now) {
+        const p = startProbe;
+        if (!p) return;
+        if (p.v !== v || v.paused || seekingOf(v) || loadingAt >= p.t0 || nudged || now - p.t0 > 5000) { startProbe = null; return; }
+        if (now - p.t0 < 1000 || readyOf(v) < 3) return;
+        startProbe = null;
+        // any jump since (a stall, a seek, a hiccup) spoils it
+        const r = realRate(v) || 1, pts = trail.filter((x) => x.v === v && x.t >= p.t0).concat([frameNow(v, now)]);
+        for (let i = 1; i < pts.length; i++) {
+            const moved = pts[i].p - pts[i - 1].p, span = pts[i].t - pts[i - 1].t;
+            if (!pts[i].ok || moved < -0.02 || moved > span / 1000 * r * 1.05 + 0.03) return;
+        }
+        const lag = (now - p.t0) - (posOf(v) - p.p0) / r * 1000;
+        if (!(lag > -50 && lag < 1000)) return;
+        const k = lagKind(v), next = Math.round(Math.max(0, startLags[k] === undefined ? lag : (startLagOf(v) + lag) / 2));
+        startLags[k] = next;
+        try { localStorage.setItem(START_LAG_KEY, JSON.stringify(startLags)); } catch (e) { /* ignore */ }
+        note("starts take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
     }
 
     // our recent frames, to tell where we were when the room paused
@@ -492,6 +516,7 @@
     // paused by you while the room waits for you: only your catch-up stops
     let catchupHalted = false;
     // play on faster up to where the room waits, then stop there
+    let catchStop = null;
     function catchUpTo(v, target) {
         const t = posOf(v), gap = target - t, base = S.rs.rate || 1;
         if (catchupHalted) {
@@ -500,12 +525,23 @@
             setPace(1, gap, "you paused: everyone is waiting for you");
             return;
         }
-        if (gap > 0.3) {
+        if (gap > 0.05) {
             if (v.paused) applyPlay(v, false);
             setRate(v, base * (gap > 1.5 ? 1.25 : 1.1)); nudged = { v, base };
             catchupOn = true;
             setPace(1, gap, "everyone is waiting for you");
+            // the last stretch: stop right on the room's spot
+            if (gap <= 0.5 && !v.paused && readyOf(v) >= 3 && !(catchStop && catchStop.target === target)) {
+                if (catchStop) clearTimeout(catchStop.id);
+                catchStop = { target, id: setTimeout(() => {
+                    catchStop = null;
+                    const p = getVideo();
+                    if (p && !p.paused && catchingUp()) { catchupOff(); applyPlay(p, true); }
+                    enforce(false);
+                }, gap / (realRate(v) || 1) * 1000) };
+            }
         } else {
+            if (catchStop) { clearTimeout(catchStop.id); catchStop = null; }
             catchupOff();
             if (!v.paused) applyPlay(v, true);
             if (Math.abs(t - target) > 0.4) applySeek(v, target);

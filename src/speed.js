@@ -120,8 +120,8 @@
         const othersWatching = ((S.room && S.room.members) || []).some((m) => m.id !== S.you && m.inPlayer);
         // a play starts at the room's scheduled moment: wait for it
         if (type === "play" && othersWatching) { S.rs.paused = true; note("waiting for the room's start, to start together"); }
-        // a skip holds until all have loaded (alone: until you have)
-        if (type === "seek" && !roomPaused && (roomWaits() || !others)) { S.rs.paused = true; S.rs.hold = true; }
+        // a skip holds until all have loaded (alone: until you have); in a room that doesn't wait, only briefly
+        if (type === "seek" && !roomPaused) { S.rs.paused = true; S.rs.hold = true; if (!roomWaits() && others) S.rs.brief = true; }
         // behind: we play on a moment to close the gap, and pause after
         const runOn = type === "pause" && !v.paused && !!pauseMark && pauseMark.until !== null;
         if (!o.viaStremio) enforce(false);

@@ -59,8 +59,10 @@
         }
     }
 
+    // a skip's short hold in a room that doesn't wait isn't shown
+    const shownHold = () => !!(S.rs && S.rs.hold && !S.rs.brief);
     // alone, the room's wait is for your own player: silent, and play/pause still work
-    const waitLocked = () => !!(S.rs && S.rs.hold && !catchingUp() && ((S.room && S.room.members) || []).some((m) => m.id !== S.you));
+    const waitLocked = () => !!(shownHold() && !catchingUp() && ((S.room && S.room.members) || []).some((m) => m.id !== S.you));
     // grey out Stremio's play button while the room waits
     let lockStyle = null;
     function syncLockStyle() {
