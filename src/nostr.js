@@ -731,8 +731,8 @@
         if (nl && nl.kick) nl.kick();
         if (ws) reconnectNow("the network changed");
     }
+    // not navigator.connection's change: it fires whenever the bandwidth estimate moves, as it does while streaming
     window.addEventListener("online", onNetworkChange);
-    try { if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", onNetworkChange); } catch (e) { /* not available */ }
 
     function closeLinks() {
         clearInterval(burstT); clearTimeout(retryT);

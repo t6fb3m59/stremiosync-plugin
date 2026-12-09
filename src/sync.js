@@ -212,7 +212,7 @@
         if (frames.has(v) || typeof v.requestVideoFrameCallback !== "function") return;
         frames.set(v, null);
         const onFrame = (now, md) => {
-            frames.set(v, { media: md.mediaTime, at: typeof md.presentationTime === "number" ? md.presentationTime : now });
+            frames.set(v, { media: md.mediaTime, at: typeof md.presentationTime === "number" ? md.presentationTime : now, moving: !v.paused && !v.seeking });
             try { v.requestVideoFrameCallback(onFrame); } catch (e) { /* gone */ }
         };
         try { v.requestVideoFrameCallback(onFrame); } catch (e) { /* not supported */ }
@@ -221,8 +221,9 @@
     const reported = new WeakMap();
     function noteReport(v) {
         try {
-            const t = v.currentTime || 0, r = reported.get(v);
-            if (!r || t !== r.t) reported.set(v, { t, at: performance.now() });
+            // a start counts from when it's first seen moving, not from the pause
+            const t = v.currentTime || 0, r = reported.get(v), moving = !v.paused && !seekingOf(v) && readyOf(v) >= 3;
+            if (!r || t !== r.t || r.moving !== moving) reported.set(v, { t, at: performance.now(), moving });
         } catch (e) { /* ignore */ }
     }
     // Stremio Enhanced's mpv bridge reports its position in steps, and not at all once paused: ask mpv itself
@@ -246,12 +247,13 @@
         const m = mpvTime(v);
         if (m !== null) return m;
         const f = frames.get(v);
-        if (f && !v.paused && !v.seeking) {
+        if (f && f.moving && !v.paused && !v.seeking) {
             const age = performance.now() - f.at;
             if (age >= 0 && age < 250) return f.media + age / 1000 * (realRate(v));
         }
+        noteReport(v);
         const t = v.currentTime || 0, r = reported.get(v);
-        if (r && r.t === t && !v.paused && !seekingOf(v) && readyOf(v) >= 3) {
+        if (r && r.moving && r.t === t) {
             const age = performance.now() - r.at;
             if (age >= 0 && age < 1000) return t + age / 1000 * realRate(v);
         }
@@ -373,7 +375,8 @@
         if (!carried() && Math.abs(posOf(v) - S.rs.pos) > pausedLimit(v)) applySeek(v, S.rs.pos);
         const seq = S.rs.seq;
         if (startTimer && startTimer.seq === seq && Math.abs(startTimer.at - at) < 20) return;
-        if (Math.abs(at - S.rs.at) >= 20) note("starting", (Math.abs(at - S.rs.at) / 1000).toFixed(2), "s", at > S.rs.at ? "after" : "before", "the room, to close our gap");
+        const off = at + startLagOf(v) - S.rs.at;
+        if (Math.abs(off) >= 20) note("starting", (Math.abs(off) / 1000).toFixed(2), "s", off > 0 ? "after" : "before", "the room, to close our gap");
         if (startTimer) clearTimeout(startTimer.id);
         startTimer = { seq, at, id: setTimeout(() => {
             startTimer = null;
@@ -396,15 +399,19 @@
         if (p.v !== v || v.paused || seekingOf(v) || loadingAt >= p.t0 || nudged || now - p.t0 > 5000) { startProbe = null; return; }
         if (now - p.t0 < 1000 || readyOf(v) < 3) return;
         startProbe = null;
-        // any jump since (a stall, a seek, a hiccup) spoils it
+        // any jump since (a stall, a seek, a hiccup) spoils it; the first move is the start itself (the web player
+        // resumes a few frames on from its paused time), so it's part of the measurement
         const r = realRate(v) || 1, pts = trail.filter((x) => x.v === v && x.t >= p.t0).concat([frameNow(v, now)]);
+        let started = false;
         for (let i = 1; i < pts.length; i++) {
             const moved = pts[i].p - pts[i - 1].p, span = pts[i].t - pts[i - 1].t;
-            if (!pts[i].ok || moved < -0.02 || moved > span / 1000 * r * 1.05 + 0.03) return;
+            if (!pts[i].ok || moved < -0.02 || (started && moved > span / 1000 * r * 1.05 + 0.03)) return;
+            if (moved > 0) started = true;
         }
-        const lag = (now - p.t0) - (posOf(v) - p.p0) / r * 1000;
-        if (!(lag > -50 && lag < 1000)) return;
-        const k = lagKind(v), next = Math.round(Math.max(0, startLags[k] === undefined ? lag : (startLagOf(v) + lag) / 2));
+        const raw = (now - p.t0) - (posOf(v) - p.p0) / r * 1000;
+        if (!(raw > -50 && raw < 1000)) return;
+        // under 0 is measurement noise
+        const lag = Math.max(0, raw), k = lagKind(v), next = Math.round(startLags[k] === undefined ? lag : (startLagOf(v) + lag) / 2);
         startLags[k] = next;
         try { localStorage.setItem(START_LAG_KEY, JSON.stringify(startLags)); } catch (e) { /* ignore */ }
         note("starts take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
@@ -425,9 +432,9 @@
         const last = pts[pts.length - 1], prev = [...pts].reverse().find((x) => last.t - x.t >= 150);
         if (!prev || Math.abs(last.p - prev.p) > 0.005) return;
         stopProbe = null;
-        const lag = (last.p - p.p0) / p.r * 1000;
-        if (!(lag > -20 && lag < 1000)) return;
-        const k = lagKind(v), next = Math.round(Math.max(0, stopLags[k] === undefined ? lag : (stopLagOf(v) + lag) / 2));
+        const raw = (last.p - p.p0) / p.r * 1000;
+        if (!(raw > -20 && raw < 1000)) return;
+        const lag = Math.max(0, raw), k = lagKind(v), next = Math.round(stopLags[k] === undefined ? lag : (stopLagOf(v) + lag) / 2);
         stopLags[k] = next;
         try { localStorage.setItem(STOP_LAG_KEY, JSON.stringify(stopLags)); } catch (e) { /* ignore */ }
         note("stops take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
@@ -497,10 +504,10 @@
         if (p.v !== v || v.paused || seekingOf(v) || readyOf(v) < 3 || loadingAt >= p.t0 || nudged || Math.abs(realRate(v) - p.to) > 0.001) { lagProbe = null; return; }
         if (now - p.t0 < 1000) return;
         lagProbe = null;
-        const lag = ((posOf(v) - p.p0) - (now - p.t0) / 1000 * p.to) / (p.from - p.to) * 1000;
-        if (!(lag > -50 && lag < 1000)) return;
+        const raw = ((posOf(v) - p.p0) - (now - p.t0) / 1000 * p.to) / (p.from - p.to) * 1000;
+        if (!(raw > -50 && raw < 1000)) return;
         // the first measurement replaces the starting value; later ones are averaged in
-        const k = lagKind(v), next = Math.round(Math.max(0, rateLags[k] === undefined ? lag : (lagOf(v) + lag) / 2));
+        const lag = Math.max(0, raw), k = lagKind(v), next = Math.round(rateLags[k] === undefined ? lag : (lagOf(v) + lag) / 2);
         rateLags[k] = next;
         try { localStorage.setItem(LAG_KEY, JSON.stringify(rateLags)); } catch (e) { /* ignore */ }
         note("speed changes take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
