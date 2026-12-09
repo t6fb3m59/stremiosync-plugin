@@ -961,6 +961,8 @@
             case "restart": restartAt = Clock.mono(); note("the server is restarting: reconnecting in a moment"); break;
             case "error":
                 if (m.code === "password" && S.session && !S.session.nostr) needPassword(S.session, sentProof);
+                // we were in it: the server lost it (a restart that didn't keep rooms), not a mistyped code
+                else if (m.code === "noroom" && S.session && !S.session.nostr && S.room) fail("The room is gone: " + S.session.label + " no longer has it, probably after a restart. Create a new room, or ask for a new invite.");
                 else if (m.code === "noroom" && S.session && !S.session.nostr) fail("No room with " + (settings.hideCode ? "that code" : "code " + Nostr.showCode(S.session.code)) + " on " + S.session.label + ". Check the code, or ask for the invite again.");
                 else if (m.code === "taken") fail("Couldn't create the room. Try again.");
                 else if (m.code === "noroom" || m.code === "full" || m.code === "version" || m.code === "password" || m.code === "busy") fail(m.msg); // busy: reconnecting would only add to it
