@@ -52,7 +52,8 @@
         } catch (e) { return null; }
     }
     let opening = null, lastFollow = false;
-    function openTitle(key) {
+    // play: pick the room's file whatever the setting says (Play room's version)
+    function openTitle(key, play) {
         const page = titlePage(key);
         if (!page || opening === key) return; // one at a time: a second would pull you off what the first opened
         opening = key;
@@ -60,18 +61,19 @@
             opening = null;
             if (!S.room || !S.room.media || S.room.media.key !== key || mediaKey() === key) return; // moved on, or already there
             if (known === false) titleUnknown(key, true);
-            else goOpenTitle(key, page);
+            else goOpenTitle(key, page, play);
         });
     }
-    function goOpenTitle(key, page) {
+    function goOpenTitle(key, page, play) {
+        const auto = play || settings.autoSource;
         if (S.open) toggle();
         noteVolume(getVideo());
         if (lastVolume) carryVolume = { ...lastVolume, key, until: Date.now() + 120000 };
-        pick = settings.autoSource ? { key, since: Date.now(), firstLinkAt: 0, done: false } : null;
+        pick = auto ? { key, since: Date.now(), firstLinkAt: 0, done: false } : null;
         arrivedFromRoom = { key, at: Date.now() };
         goToTitle(key, page);
         const name = (S.room && S.room.media && S.room.media.title) || "the room's title";
-        if (settings.autoSource) showCover(key, name);
+        if (auto) showCover(key, name);
         else toast("Opening " + name + ": pick a source (the room's file is marked)");
     }
 

@@ -134,6 +134,7 @@
             const go = () => {
                 const m = hostBtn && hostBtn.__src;
                 if (!m) return;
+                if (m.episode !== undefined) { note("Play room's version: opening the room's episode"); openTitle(S.room.media.key, true); return; }
                 note("Play room's version:", "your source from", sourceLabel(m).addon);
                 if (pick) pick.done = true;
                 playSource(m.href);
@@ -151,7 +152,7 @@
             if (hostBtn.style.height !== h) hostBtn.style.height = h;
         }
         hostBtn.__src = first;
-        const lab = sourceLabel(first);
+        const lab = first.episode !== undefined ? { addon: first.episode, q: "" } : sourceLabel(first);
         const key = state + "|" + lab.addon + "|" + lab.q;
         if (hostBtn.__state === key) return;
         hostBtn.__state = key;
@@ -163,7 +164,8 @@
         sep.hidden = sub.hidden = state !== "ready" || (!lab.addon && !lab.q);
         hostBtn.classList.toggle("ss-wait", state !== "ready");
         hostBtn.setAttribute("aria-disabled", state === "ready" ? "false" : "true");
-        if (lab.addon) hostBtn.title = "Plays " + lab.addon + (lab.q ? " " + lab.q : "") + ", the source of yours with the room's file"; else hostBtn.removeAttribute("title");
+        if (first.episode !== undefined) hostBtn.title = "Opens " + (lab.addon || "the room's episode") + " and plays your source with the room's file";
+        else if (lab.addon) hostBtn.title = "Plays " + lab.addon + (lab.q ? " " + lab.q : "") + ", the source of yours with the room's file"; else hostBtn.removeAttribute("title");
     }
     let marksStyled = false;
     function styleMarks() {
@@ -196,6 +198,16 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
 @media (max-width:360px){.stremiosync-hostver .ss-sep,.stremiosync-hostver .ss-sub{display:none}}`;
         document.head.appendChild(st);
     }
+    // on the room's series' own page: the button opens the room's episode and plays its file there
+    function episodeHere(rm) {
+        if (!inRoom() || !rm || !rm.key) return null;
+        const parts = rm.key.split("/");
+        if (parts.length !== 3 || parts[2] === parts[1]) return null;
+        const series = "#/detail/" + parts.slice(0, 2).join("/"), here = location.hash.split("?")[0];
+        if (here !== series && here !== series.replace("#/detail/", "#/metadetails/")) return null;
+        const n = decodeURIComponentSafe(parts[2]).split(":").slice(-2);
+        return { episode: n.length === 2 && n.every((x) => /^\d+$/.test(x)) ? "S" + n[0] + "E" + n[1] : "" };
+    }
     // Stremio's row for an episode in a title's list knows its video through React's props
     function rowVideo(el) {
         if (el.__ssVideo !== undefined) return el.__ssVideo;
@@ -226,7 +238,8 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         if (!inRoom() || !rm || !rm.key || !onTitlePage(rm.key)) {
             if (pick && Date.now() - pick.since > 3000) pick = null;
             page = null;
-            if (hostBtn) { hostBtn.remove(); hostBtn = null; }
+            const ep = episodeHere(rm);
+            if (ep) { styleMarks(); syncHostButton(rm, ep); } else if (hostBtn) { hostBtn.remove(); hostBtn = null; }
             return;
         }
         styleMarks();
