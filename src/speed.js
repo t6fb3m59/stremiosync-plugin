@@ -163,6 +163,8 @@
         if (notice === true && !vis.notice) {
             vis.notice = true;
             note("the stream played the add-on's notice video, not the title's file → the room isn't told");
+            // not the room's: a start held for the room goes back to Stremio's own
+            if (load && load.key === key && load.holdStart) { load.holdStart = false; if (v.paused) stremioCommand("paused", false); }
             toast("This stream played your add-on's notice video instead of the file (still downloading on your debrid service, or an error). The room isn't told. Open the stream again once the file is ready.", true);
         }
         if (!inRoom() || !S.room || !v || !sameMedia() || notice === true) { catchupOff(); holdCatch = false; jumpCatch = false; }
