@@ -336,11 +336,5 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
         return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
     }
-    // a scheduled start stays at pos until its time
-    function expectedPos(now) {
-        const r = S.rs;
-        if (!r) return 0;
-        if (r.paused || now <= r.at) return r.pos;
-        return r.pos + (now - r.at) / 1000 * (r.rate || 1);
-    }
+    const expectedPos = (now) => (S.rs ? expectedAt(S.rs, now) : 0);
 

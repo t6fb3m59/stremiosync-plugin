@@ -1,5 +1,5 @@
     // --- playback speed
-    // in a room the speed is the room's; guests in Host-only rooms can't change it
+    // in a room the speed is the room's; guests can't change it when only the host controls playback
     const RATE_MIN = 0.25, RATE_MAX = 4;
     let ourRateWrite = false, appliedRate = null;
     const rateDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "playbackRate");
@@ -64,17 +64,11 @@
             toast("Only the host sets the speed", true);
             return keep;
         }
-        // the room's position, not ours: a speed change never moves anyone
-        const now = Clock.mono(), pos = expectedPos(now);
+        // the room schedules it so everyone changes together, us too: until then, the speed we had
+        const now = Clock.mono();
         note("your player: speed", x + "x → sent to the room");
-        send({ t: "rate", pos, at: now, rate: x });
-        // adopt it now; the room confirms shortly
-        S.rs = Object.assign({}, S.rs, { pos: S.rs.paused ? S.rs.pos : pos, at: S.rs.paused ? S.rs.at : now, rate: x });
-        delete S.rs.rat;
-        nudged = null;
-        catchupOff();
-        appliedRate = x;
-        return x;
+        send({ t: "rate", pos: expectedPos(now), at: now, rate: x });
+        return keep;
     }
 
     // hide Stremio's "playback speed" toasts for our own catch-up changes
@@ -117,7 +111,7 @@
         const pos = typeof o.pos === "number" ? o.pos : type === "seek" ? v.currentTime || 0 : S.rs ? expectedPos(now) : posOf(v);
         const rate = (S.rs && S.rs.rate) || 1;
         note("your", type, "at", fmt(pos), "→ sent to the room", isHost() ? "(as host)" : "");
-        if (type === "pause") pauseMark = carried() ? { frame: posOf(v), room: pos } : null;
+        if (type === "pause") pauseMark = carried() ? markPause(posOf(v), pos) : null;
         send({ t: type, pos, at: now, rate });
         if (type === "seek") positionedSeq = null; // a skip moves the room: everyone is placed again
         S.rs = { paused: type === "pause" ? true : type === "play" ? false : roomPaused, pos, at: now, rate, seq: (S.rs && S.rs.seq) || 0 };
@@ -127,8 +121,11 @@
         if (type === "play" && othersWatching) { S.rs.paused = true; note("waiting for the room's start, to start together"); }
         // a skip holds until all have loaded (alone: until you have)
         if (type === "seek" && !roomPaused && (roomWaits() || !others)) { S.rs.paused = true; S.rs.hold = true; }
+        // behind: we play on a moment to close the gap, and pause after
+        const runOn = type === "pause" && !v.paused && !!pauseMark && pauseMark.until !== null;
         if (!o.viaStremio) enforce(false);
-        return { held: type === "play" && !!S.rs.paused };
+        else if (runOn) setTimeout(() => enforce(false), 0);
+        return { held: type === "play" && !!S.rs.paused, runOn };
     }
 
     const roomWaits = () => !!(inRoom() && S.room && S.room.wait);
@@ -256,7 +253,7 @@
             send({
                 t: "status", key, inPlayer: !!key, paused: v ? !!v.paused : true,
                 buf: !!v && readyOf(v) < 3,
-                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(),
+                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(), sl: v ? lagOf(v) : undefined,
                 dur: v && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
                 rdy: inPlace ? S.rs.seq : undefined,
                 pick: pickingNow,

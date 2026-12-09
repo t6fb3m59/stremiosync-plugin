@@ -6,7 +6,7 @@
         const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes
         const CODE_LEN = 16; // ~79 bits
         const MAX_MEMBERS = 24;
-        const PROTO_V = 2;
+        const PROTO_V = 3;
         const T = { // ms
             tick: 500, hello: 3000, join: 10000, relays: 10000,
             hostSilent: 6000, // host silence before the next in line takes over
@@ -17,7 +17,7 @@
             resendFor: 20000,
             relaySilent: 5000,
             beat: 2000,
-            maxLead: 300, startMargin: 30, defaultDelay: 60, // same as the server
+            maxLead: 300, maxRateLead: 500, startMargin: 30, defaultDelay: 60, // same as the server
             holdMax: 30000,
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
@@ -181,12 +181,14 @@
                 wait: snap.wait === true, hold: null,
                 maxDiff: cleanDiff(snap.maxDiff), excused: [],
                 media: { key: snap.media && typeof snap.media.key === "string" ? snap.media.key : "", title: snap.media && typeof snap.media.title === "string" ? snap.media.title : "", src: cleanSrc(snap.media && snap.media.src) },
-                state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0 },
+                state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0, ...(rs.prev > 0 ? { prev: rs.prev } : {}) },
             };
             R.movedSeq = R.state.seq; // the last skip or new title: statuses from before it are stale for "loaded here"
             let order = 0, dirty = false, lastRoom = 0, lastBeat = 0, rv = 0, lastView = null;
-            // a scheduled start stays put until its time
-            const expected = (s, now) => s.paused || now <= s.at ? s.pos : s.pos + (now - s.at) / 1000 * (s.rate > 0 ? s.rate : 1);
+            // a scheduled start stays put until its time; a scheduled speed change runs at the old speed until then
+            const expected = (s, now) => s.paused ? s.pos : now <= s.at ? s.pos - (finite(s.prev) ? (s.at - now) / 1000 * s.prev : 0) : s.pos + (now - s.at) / 1000 * (s.rate > 0 ? s.rate : 1);
+            // a new state time: no speed change left to come
+            const settled = (s) => { const { prev, ...st } = s; return st; };
             // 0 under 0.15 s, else tenths
             const shownDrift = (d) => Math.abs(d) < 0.15 ? 0 : Math.round(d * 10) / 10;
             const build = () => ({
@@ -226,11 +228,12 @@
             const emit = (to, m) => out(to, m);
             const sendRoom = (now) => { const d = takeDelta(); if (d) { lastRoom = now || 0; emit(null, d); } };
             // schedule plays far enough ahead to reach the slowest member
-            function startLead() {
+            function startLead(rate) {
                 const w = [...R.members.values()].filter((m) => m.watching || m.inPlayer);
                 if (w.length < 2) return 0;
-                const worst = Math.max(...w.map((m) => m.id === self ? 0 : finite(m.delay) ? m.delay : T.defaultDelay));
-                return Math.min(T.maxLead, Math.ceil(worst + T.startMargin));
+                // a speed change also waits for the slowest player to apply it
+                const worst = Math.max(...w.map((m) => (m.id === self ? 0 : finite(m.delay) ? m.delay : T.defaultDelay) + (rate && finite(m.rateLag) ? m.rateLag : 0)));
+                return Math.min(rate ? T.maxRateLead : T.maxLead, Math.ceil(worst + T.startMargin));
             }
             // clock checks are answered in the next beat
             const clk = new Map();
@@ -247,7 +250,7 @@
                 if (!covered || R.state.paused || !R.media.key) return;
                 const at = R.state.at <= heard ? Math.min(heard, now) : now;
                 if (dur > 0 && expected(R.state, at) >= dur - 10) return;
-                R.state = { ...R.state, pos: clampPos(expected(R.state, at)), paused: true, at: now, seq: R.state.seq + 1 };
+                R.state = { ...settled(R.state), pos: clampPos(expected(R.state, at)), paused: true, at: now, seq: R.state.seq + 1 };
                 emit(null, stateMsg("away", name, now, pub));
             }
             const watchingNow = (m) => !!(m.inPlayer && m.key && m.key === R.media.key);
@@ -274,7 +277,7 @@
                 const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer || m.follow : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
                 if (!waiting.length) return false;
-                R.state = { ...R.state, pos, at: now, paused: true, hold: true };
+                R.state = { ...settled(R.state), pos, at: now, paused: true, hold: true };
                 R.hold = { waiting, since: now, catchup: false };
                 dirty = true;
                 return true;
@@ -282,7 +285,7 @@
             function release(now) {
                 if (!R.hold) return;
                 R.hold = null;
-                const { hold, catchup, ...st } = R.state;
+                const { hold, catchup, ...st } = settled(R.state);
                 R.state = { ...st, paused: false, at: now + startLead(), seq: st.seq + 1 };
                 dirty = true;
                 emit(null, stateMsg("resume", "", now));
@@ -305,7 +308,7 @@
                 if (mem.drift >= -R.maxDiff || R.hold || R.state.paused || at - R.state.at < 1500) return;
                 const waiting = [...R.members.values()].filter((m) => m.watching && finite(m.drift) && m.drift < -R.maxDiff && !R.excused.includes(m.id))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
-                R.state = { ...R.state, pos: clampPos(expected(R.state, now)), at: now, paused: true, hold: true, catchup: true, seq: R.state.seq + 1 };
+                R.state = { ...settled(R.state), pos: clampPos(expected(R.state, now)), at: now, paused: true, hold: true, catchup: true, seq: R.state.seq + 1 };
                 R.hold = { waiting, since: now, catchup: true };
                 dirty = true;
                 emit(null, stateMsg("catchup", name, now, pub));
@@ -346,7 +349,7 @@
                         const old = R.state, prev = R.hold, held = !!prev;
                         R.hold = null;
                         R.excused = prev && prev.catchup && m.t === "play" ? prev.waiting.slice() : [];
-                        const { hold, catchup, ...st } = old;
+                        const { hold, catchup, ...st } = settled(old);
                         R.state = { ...st, paused: m.t === "play" ? false : m.t === "pause" ? true : old.paused && !held };
                         if (validRate(m.rate)) R.state.rate = m.rate;
                         R.state.pos = clampPos(m.pos); R.state.at = m.t === "play" ? now + startLead() : at; R.state.seq++;
@@ -360,10 +363,18 @@
                     case "rate":
                         if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host sets the speed" }); emit(pub, stateMsg("revert", "", now)); return; }
                         if (!validRate(m.rate)) break;
-                        if (!R.state.paused) R.state = { ...R.state, pos: clampPos(expected(R.state, at)), at };
+                    { // playing, scheduled like a start so everyone changes together (a start still to come starts at it)
+                        const old = R.state;
+                        if (!old.paused && !(now < old.at && !finite(old.prev))) {
+                            const t = now + startLead(true);
+                            R.state = settled(old);
+                            R.state.pos = clampPos(expected(old, t)); R.state.at = t;
+                            if (t > now) R.state.prev = t <= old.at && finite(old.prev) ? old.prev : old.rate;
+                        }
                         R.state = { ...R.state, rate: m.rate, seq: R.state.seq + 1 };
                         emit(null, stateMsg("rate", mem.name, now, pub));
                         break;
+                    }
                     case "go": if ((isHost || R.mode === "shared") && R.hold) { if (R.hold.catchup) R.excused = R.hold.waiting.slice(); release(now); } break;
                     case "maxDiff": if (isHost) { R.maxDiff = cleanDiff(m.maxDiff); if (!R.maxDiff) { R.excused = []; if (R.hold && R.hold.catchup) release(now); } sendRoom(now); } break;
                     case "wait": if (isHost && typeof m.wait === "boolean") { R.wait = m.wait; if (!m.wait) release(now); sendRoom(now); } break;
@@ -392,6 +403,7 @@
                     case "status":
                         clockCheck(pub, m.c, now);
                         if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
+                        if (finite(m.sl) && m.sl >= 0) mem.rateLag = Math.min(m.sl, 2000);
                         mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.follow = !!m.follow; mem.paused = !!m.paused; mem.buf = !!m.buf;
                         // at the end of their title a player may report 0: finished isn't behind
                         const finished = mem.dur > 0 && expected(R.state, at) >= mem.dur - 10;

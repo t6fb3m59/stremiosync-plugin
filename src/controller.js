@@ -108,7 +108,7 @@
                 if ((type === "play") === playing) return pass(action);
                 note("you pressed", type);
                 const r = localAction(type, v, { viaStremio: true });
-                if (r && r.held) return undefined; // the room's scheduled start plays it
+                if (r && (r.held || r.runOn)) return undefined; // the room's scheduled start plays it, or we pause once caught up
                 pending.paused = !!val; pending.pausedAt = Date.now();
                 return pass(action);
             }
