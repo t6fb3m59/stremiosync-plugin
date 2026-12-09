@@ -546,6 +546,10 @@
     // a hold waits for us while we're further behind than the room allows: catch up to it
     const owesHold = () => { const v = getVideo(); return !!(v && maxDiffNow() > 0 && carried() && S.rs.pos - posOf(v) > maxDiffNow()); };
     const catchingUp = () => !!(S.rs && S.rs.hold && (S.rs.waiting || []).includes(S.you) && (S.rs.catchup || owesHold()));
+    // the room still starting after a skip (its hold, whichever way Stremio reads the press) or your own play (the
+    // player still paused): for you the film was playing, so a press there is a pause. Someone else's play is joined.
+    const startPending = (v, type) => !!(S.rs && v && !catchingUp() && (S.rs.hold ? !!S.rs.skip
+        : type === "play" && v.paused && S.rs.starting && startedSeq !== S.rs.seq));
     // paused by you while the room waits for you: only your catch-up stops
     let catchupHalted = false;
     // play on faster up to where the room waits, then stop there

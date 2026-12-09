@@ -108,6 +108,8 @@
             return;
         }
         const pausing = !!(S.rs && S.rs.paused && S.rs.at > now), roomPaused = !!(S.rs && S.rs.paused) && !pausing;
+        // a start still to come: a pause cancels it, nobody moves
+        const startToCome = !!(S.rs && !S.rs.paused && S.rs.at > now && !(S.rs.prev > 0));
         // already on its way: the room's pause stops us
         if (type === "pause" && pausing) return { held: false, runOn: !v.paused };
         // a pause or play never moves the room: only a skip does
@@ -116,7 +118,7 @@
         note("your", type, "at", fmt(pos), "→ sent to the room", isHost() ? "(as host)" : "");
         send({ t: type, pos, at: now, rate });
         // a pause is scheduled by the room: we play on until it comes
-        if (type === "pause" && !roomPaused) {
+        if (type === "pause" && !roomPaused && !startToCome) {
             const seq = S.rs && S.rs.seq;
             note("playing on until the room's pause, to stop together");
             setTimeout(() => {
@@ -131,9 +133,9 @@
         S.rs = { paused: type === "pause" ? true : type === "play" ? false : roomPaused, pos, at: now, rate, seq: (S.rs && S.rs.seq) || 0 };
         const others = ((S.room && S.room.members) || []).some((m) => m.id !== S.you);
         // a play starts at the room's scheduled moment: wait for it
-        if (type === "play") { S.rs.paused = true; note("waiting for the room's start, to start together"); }
+        if (type === "play") { S.rs.paused = true; S.rs.starting = true; note("waiting for the room's start, to start together"); }
         // a skip holds until all have loaded (alone: until you have); in a room that doesn't wait, only briefly
-        if (type === "seek" && !roomPaused) { S.rs.paused = true; S.rs.hold = true; if (!roomWaits() && others) S.rs.brief = true; }
+        if (type === "seek" && !roomPaused) { S.rs.paused = true; S.rs.hold = true; S.rs.skip = true; if (!roomWaits() && others) S.rs.brief = true; }
         if (!o.viaStremio) enforce(false);
         return { held: type === "play" && !!S.rs.paused, runOn: false };
     }

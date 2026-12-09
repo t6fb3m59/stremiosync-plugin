@@ -368,6 +368,12 @@
                             emit(null, stateMsg(m.t, mem.name, now, pub));
                             break;
                         }
+                        // a pause before a start has come (not a speed change, which is already moving): it never starts
+                        if (m.t === "pause" && !old.paused && old.at > now && !(old.prev > 0) && !held) {
+                            R.state = { ...settled(old), pos: old.pos, paused: true, at: now, seq: old.seq + 1 };
+                            emit(null, stateMsg(m.t, mem.name, now, pub));
+                            break;
+                        }
                         R.hold = null;
                         R.excused = prev && prev.catchup && m.t === "play" ? prev.waiting.slice() : [];
                         const { hold, catchup, brief, ...st } = settled(old);
@@ -943,7 +949,13 @@
                 const wentOn = !!(S.rs && S.rs.catchup && (S.rs.waiting || []).includes(S.you) && !m.state.paused && (m.action === "resume" || m.action === "play"));
                 // a pause, play, hold or resync leaves the room where it was: whoever was in place stays so
                 const keep = !!(carried() && m.action !== "media" && Math.abs(m.state.pos - expectedAt(S.rs, m.state.at)) < 0.5);
+                // a skip's hold, still so when the same state comes again (a resync)
+                const skipSeq = S.rs && S.rs.hold && S.rs.skip ? S.rs.seq : null;
+                const myStart = !!(S.rs && S.rs.starting);
                 S.rs = m.state;
+                if (S.rs.hold && (m.action === "seek" || S.rs.seq === skipSeq)) S.rs.skip = true;
+                // our own start, still to come
+                if (myStart && (!m.by || m.byId === S.you) && !S.rs.paused && S.rs.at > Clock.mono()) S.rs.starting = true;
                 rsAt = ++arrivals;
                 if (Array.isArray(m.waiting)) S.rs.waiting = m.waiting;
                 if (keep) positionedSeq = m.state.seq;

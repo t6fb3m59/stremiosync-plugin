@@ -100,12 +100,22 @@
             if (!v || noticeVideo(v) === true) return pass(action); // an add-on's notice video: yours alone
             if (name === "paused") {
                 const type = val ? "pause" : "play";
+                if (startPending(v, type)) {
+                    if (!canControl()) { note("your pause refused: only the host controls playback"); toast("Only the host controls playback", true); return undefined; }
+                    note("you pressed pause while the room was still starting" + (S.rs.hold ? " after the skip" : ""));
+                    localAction("pause", v, { pos: S.rs.pos, viaStremio: true });
+                    pending.paused = true; pending.pausedAt = Date.now();
+                    // Stremio's own pause goes through, so its controls agree; its play doesn't
+                    return type === "pause" ? pass(action) : undefined;
+                }
                 if (waitLocked()) { pulseWait(); note("your", type, "does nothing: the room is waiting"); return undefined; }
                 if (catchingUp()) {
                     catchupHalted = type === "pause";
                     note(catchupHalted ? "you paused your catch-up: the room keeps waiting for you" : "you went on with your catch-up");
                     return pass(action);
                 }
+                // someone else's play still to come: its start plays us, together
+                if (type === "play" && v.paused && !S.rs.paused && !S.rs.hold && S.rs.at > Clock.mono() && !(S.rs.prev > 0)) { note("you pressed play: the room is starting anyway"); return undefined; }
                 if (!canControl()) { note("your", type, "refused: only the host controls playback"); toast("Only the host controls playback", true); return undefined; }
                 const playing = !S.rs.paused || catchingUp();
                 if ((type === "play") === playing) return pass(action);
