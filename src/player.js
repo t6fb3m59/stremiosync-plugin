@@ -52,11 +52,12 @@
             } else if (name === "seeking") {
                 this._pos = this.currentTime; this._at = now; // freeze, or count on from now
                 this._seeking = !!data;
-                if (data) this._seekSeen = true; else this._seekAt = 0;
+                if (data) { this._seekSeen = true; loadingAt = Clock.mono(); } else this._seekAt = 0;
                 if (!data) this.dispatchEvent(new Event("seeked"));
             } else if (name === "paused-for-cache") {
                 this._pos = this.currentTime; this._at = now;
                 this._cache = !!data;
+                if (data) loadingAt = Clock.mono();
             }
         }
         // what goes out to mpv: a new file isn't loaded, and a seek counts as loading until mpv reports it or the position gets there

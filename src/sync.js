@@ -262,6 +262,7 @@
         hooked.add(v);
         watchFrames(v);
         v.addEventListener("timeupdate", () => noteReport(v));
+        v.addEventListener("waiting", () => { loadingAt = Clock.mono(); });
         // no frame callbacks: sample every animation frame instead
         if (v.id === BRIDGE || typeof v.requestVideoFrameCallback !== "function") {
             const sample = () => { if (!v.isConnected) return; noteReport(v); requestAnimationFrame(sample); };
@@ -440,10 +441,12 @@
 
     // a speed change is scheduled like a start: the old speed until then, sent early by the time this player takes to change
     const LAG_KEY = "stremiosync-rate-lag";
-    let rateLags = {};
+    // until this player has been measured: what Stremio Enhanced's mpv and the web player typically take
+    const LAG_START = { mpv: 250, web: 75 };
+    let rateLags = {}, loadingAt = 0;
     try { rateLags = JSON.parse(localStorage.getItem(LAG_KEY)) || {}; } catch (e) { /* none yet */ }
     const lagKind = (v) => (v.id === BRIDGE ? "mpv" : "web");
-    const lagOf = (v) => { const n = Number(rateLags[lagKind(v)]); return isFinite(n) && n > 0 ? n : 0; };
+    const lagOf = (v) => { const k = lagKind(v), n = rateLags[k]; return typeof n === "number" && isFinite(n) && n >= 0 ? n : LAG_START[k]; };
     const paceNow = (v, now) => (S.rs.prev > 0 && now < S.rs.at - lagOf(v) ? S.rs.prev : S.rs.rate || 1);
     let rateTimer = null, lagProbe = null;
     function awaitRate(v, now) {
@@ -463,12 +466,14 @@
     function checkLag(v, now) {
         const p = lagProbe;
         if (!p) return;
-        if (p.v !== v || v.paused || seekingOf(v) || readyOf(v) < 3 || nudged || Math.abs(realRate(v) - p.to) > 0.001) { lagProbe = null; return; }
+        // loading at any moment since makes it how long the player loaded, not how late it changed speed
+        if (p.v !== v || v.paused || seekingOf(v) || readyOf(v) < 3 || loadingAt >= p.t0 || nudged || Math.abs(realRate(v) - p.to) > 0.001) { lagProbe = null; return; }
         if (now - p.t0 < 1000) return;
         lagProbe = null;
         const lag = ((posOf(v) - p.p0) - (now - p.t0) / 1000 * p.to) / (p.from - p.to) * 1000;
         if (!(lag > -50 && lag < 1000)) return;
-        const k = lagKind(v), was = lagOf(v), next = Math.round(Math.max(0, rateLags[k] === undefined ? lag : (was + lag) / 2));
+        // the first measurement replaces the starting value; later ones are averaged in
+        const k = lagKind(v), next = Math.round(Math.max(0, rateLags[k] === undefined ? lag : (lagOf(v) + lag) / 2));
         rateLags[k] = next;
         try { localStorage.setItem(LAG_KEY, JSON.stringify(rateLags)); } catch (e) { /* ignore */ }
         note("speed changes take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");

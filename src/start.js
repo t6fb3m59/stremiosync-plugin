@@ -49,9 +49,34 @@
                     if (d.controlled) { t = d.pos; startApplied(d); } else d.intended = Math.max(0, Number(t) || 0);
                 } else if (preload(this)) {
                     // no video attached: Stremio loading or unloading, never a seek
+                } else if (inPlayerFix) {
+                    if (this === getVideo()) note("the player moved itself", fmt(rawTime.get.call(this)), "→", fmt(Number(t)), "to get past a stall: not a skip");
                 } else if (ctl && !inStremioCommand && !ourCommand && !ourTimeWrite && this === getVideo() && !otherPluginSeek(Number(t))) return;
                 rawTime.set.call(this, t);
             },
         });
     }
+    // the web player's streaming library (hls.js) moves the video itself to get going after a stall, from its gap controller's
+    // poll: caught as it's created, like Stremio's player controller, so its moves are known to be the player's own
+    let inPlayerFix = 0;
+    function wrapGapController(gc) {
+        const proto = gc && typeof gc === "object" ? Object.getPrototypeOf(gc) : null;
+        if (!proto || typeof proto.poll !== "function" || proto.poll.__stremiosync) return false;
+        const poll = proto.poll;
+        const wrapped = function () { inPlayerFix++; try { return poll.apply(this, arguments); } finally { inPlayerFix--; } };
+        wrapped.__stremiosync = true;
+        proto.poll = wrapped;
+        return true;
+    }
+    (function armGapTrap() {
+        const P = Object.prototype;
+        if (Object.getOwnPropertyDescriptor(P, "gapController")) return;
+        Object.defineProperty(P, "gapController", { configurable: true, enumerable: false, get() { return undefined; }, set(first) {
+            // the player's own property from here on; we only look at what's put there
+            let cur = first;
+            Object.defineProperty(this, "gapController", { configurable: true, enumerable: true, get() { return cur; },
+                set(x) { cur = x; if (wrapGapController(x)) delete P.gapController; } });
+            if (wrapGapController(first)) delete P.gapController;
+        } });
+    })();
 
