@@ -515,7 +515,7 @@
     // catch-up after 1.5 s beyond the threshold, at 1.1x (1.25x when far behind) until within 0.06 s.
     // Ahead has no tolerance: eased back at 0.9x from 0.05 s ahead until in step.
     const CATCHUP_DONE = 0.06, CATCHUP_AFTER_MS = 1500, AHEAD_START = 0.05, AHEAD_DONE = 0.02;
-    const catchupAt = () => { const n = Number(settings.catchupAt); return isFinite(n) && n > 0 ? n : 1; };
+    const catchupAt = () => (inRoom() && S.room && S.room.catchupAt > 0 ? S.room.catchupAt : myCatchupAt());
     const jumpLimit = () => { const n = Number(settings.jumpBehind); return isFinite(n) && n > 0 ? n : Infinity; };
     const catchupRate = (drift) => drift > 0 ? 0.9 : drift < -1.5 ? 1.25 : 1.1;
     let catchupOn = false, catchupSince = 0, nudged = null;

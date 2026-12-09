@@ -23,7 +23,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
 - **Follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the host's file from their own sources (by torrent, across debrid services and add-ons).
 - **Safe with debrid:** rooms only ever learn which title and episode is playing, never stream links or add-on addresses (which contain debrid API keys). Everyone plays through their own account.
-- **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone to load, and a maximum time difference.
+- **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone to load, a maximum time difference, and how far behind a player may be before it catches up.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.
 - **Resilient:** automatic reconnects, rooms that survive short outages, and relays that limit how often you send are worked around rather than dropped.
 
