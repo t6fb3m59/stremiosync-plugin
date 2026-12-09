@@ -17,7 +17,7 @@
             resendFor: 20000,
             relaySilent: 5000,
             beat: 2000,
-            maxLead: 300, maxRateLead: 500, startMargin: 30, defaultDelay: 60, // same as the server
+            maxLead: 500, maxRateLead: 500, startMargin: 30, defaultDelay: 60, // same as the server
             holdMax: 30000, skipHold: 500, // skipHold: a skip in a room that doesn't wait starts this long after the skipper has loaded
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
@@ -187,7 +187,7 @@
             R.movedSeq = R.state.seq; // the last skip or new title: statuses from before it are stale for "loaded here"
             let order = 0, dirty = false, lastRoom = 0, lastBeat = 0, rv = 0, lastView = null;
             // a scheduled start stays put until its time; a scheduled speed change runs at the old speed until then
-            const expected = (s, now) => s.paused ? s.pos : now <= s.at ? s.pos - (finite(s.prev) ? (s.at - now) / 1000 * s.prev : 0) : s.pos + (now - s.at) / 1000 * (s.rate > 0 ? s.rate : 1);
+            const expected = (s, now) => s.paused ? (now < s.at ? s.pos - (s.at - now) / 1000 * (s.rate > 0 ? s.rate : 1) : s.pos) : now <= s.at ? s.pos - (finite(s.prev) ? (s.at - now) / 1000 * s.prev : 0) : s.pos + (now - s.at) / 1000 * (s.rate > 0 ? s.rate : 1);
             // a new state time: no speed change left to come
             const settled = (s) => { const { prev, ...st } = s; return st; };
             // 0 under 0.15 s, else tenths
@@ -221,6 +221,7 @@
             }
             const fullView = () => { if (dirty || !lastView) { const d = takeDelta(); if (d) out(null, d); } return Object.assign({ t: "room", rv }, lastView); };
             const stateMsg = (action, by, now, byId) => {
+                if (action !== "sync" && action !== "revert") R.changedAt = now;
                 const m = Object.assign({ t: "state", state: { ...R.state }, action, by, byId: byId || undefined, srv: now }, R.hold ? { waiting: R.hold.waiting.slice() } : {});
                 const d = takeDelta();
                 if (d) { m.room = d; lastRoom = now; }
@@ -228,13 +229,14 @@
             };
             const emit = (to, m) => out(to, m);
             const sendRoom = (now) => { const d = takeDelta(); if (d) { lastRoom = now || 0; emit(null, d); } };
-            // schedule plays far enough ahead to reach the slowest member
-            function startLead(rate) {
+            // schedule plays far enough ahead to reach the slowest member and for their player to start
+            function startLead(kind) {
                 const w = [...R.members.values()].filter((m) => m.watching || m.inPlayer);
-                if (w.length < 2) return 0;
-                // a speed change also waits for the slowest player to apply it
-                const worst = Math.max(...w.map((m) => (m.id === self ? 0 : finite(m.delay) ? m.delay : T.defaultDelay) + (rate && finite(m.rateLag) ? m.rateLag : 0)));
-                return Math.min(rate ? T.maxRateLead : T.maxLead, Math.ceil(worst + T.startMargin));
+                if (!w.length) return 0;
+                // a speed change waits for the slowest player to apply it instead
+                const lag = (m) => { const n = kind === "rate" ? m.rateLag : kind === "stop" ? m.stopLag : m.startLag; return finite(n) ? n : 0; };
+                const worst = Math.max(...w.map((m) => (m.id === self ? 0 : finite(m.delay) ? m.delay : T.defaultDelay) + lag(m)));
+                return Math.min(kind === "rate" ? T.maxRateLead : T.maxLead, Math.ceil(worst + T.startMargin));
             }
             // clock checks are answered in the next beat
             const clk = new Map();
@@ -251,7 +253,7 @@
                 if (!covered || (R.state.paused && !R.state.brief) || !R.media.key) return;
                 // a skip's short hold becomes a pause
                 if (R.state.brief) { R.hold = null; const { hold, brief, ...st } = R.state; R.state = st; }
-                const at = R.state.at <= heard ? Math.min(heard, now) : now;
+                const at = (R.changedAt || 0) <= heard ? Math.min(heard, now) : now;
                 if (dur > 0 && expected(R.state, at) >= dur - 10) return;
                 R.state = { ...settled(R.state), pos: clampPos(expected(R.state, at)), paused: true, at: now, seq: R.state.seq + 1 };
                 emit(null, stateMsg("away", name, now, pub));
@@ -314,7 +316,9 @@
                 if (mem.drift >= -R.maxDiff || R.hold || R.state.paused || at - R.state.at < 1500) return;
                 const waiting = [...R.members.values()].filter((m) => m.watching && finite(m.drift) && m.drift < -R.maxDiff && !R.excused.includes(m.id))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
-                R.state = { ...settled(R.state), pos: clampPos(expected(R.state, now)), at: now, paused: true, hold: true, catchup: true, seq: R.state.seq + 1 };
+                // a pause, scheduled like one
+                const t = now + startLead("stop");
+                R.state = { ...settled(R.state), pos: clampPos(expected(R.state, t)), at: t, paused: true, hold: true, catchup: true, seq: R.state.seq + 1 };
                 R.hold = { waiting, since: now, catchup: true };
                 dirty = true;
                 emit(null, stateMsg("catchup", name, now, pub));
@@ -323,7 +327,12 @@
                 if (!R.wait || R.state.paused || R.hold) return;
                 const old = R.state;
                 R.state = { ...old, seq: old.seq + 1 };
-                if (beginHold(old, false, now)) emit(null, stateMsg("wait", name, now, pub));
+                if (beginHold(old, false, now)) {
+                    // a pause, scheduled like one
+                    const t = now + startLead("stop");
+                    R.state = { ...R.state, at: t, pos: clampPos(expected(old, t)) };
+                    emit(null, stateMsg("wait", name, now, pub));
+                }
                 else R.state = old;
             }
 
@@ -353,12 +362,20 @@
                         if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host controls playback" }); emit(pub, stateMsg("revert", "", now)); return; }
                     { // a hold: a skip moves it, a play starts now, a pause ends it
                         const old = R.state, prev = R.hold, held = !!prev;
+                        // a play before a pause has come: it never happens
+                        if (m.t === "play" && old.paused && old.at > now && !held) {
+                            R.state = { ...settled(old), pos: clampPos(expected(old, now)), paused: false, at: now, seq: old.seq + 1 };
+                            emit(null, stateMsg(m.t, mem.name, now, pub));
+                            break;
+                        }
                         R.hold = null;
                         R.excused = prev && prev.catchup && m.t === "play" ? prev.waiting.slice() : [];
                         const { hold, catchup, brief, ...st } = settled(old);
                         R.state = { ...st, paused: m.t === "play" ? false : m.t === "pause" ? true : old.paused && !held };
                         if (validRate(m.rate)) R.state.rate = m.rate;
                         R.state.pos = clampPos(m.pos); R.state.at = m.t === "play" ? now + startLead() : at; R.state.seq++;
+                        // a pause is scheduled too: from where it was paused, on to that moment
+                        if (m.t === "pause" && !old.paused && !held) { const t = now + startLead("stop"); R.state.pos = clampPos(R.state.pos + expected(old, t) - expected(old, R.state.at)); R.state.at = t; }
                         if (held || prev) dirty = true;
                         if (Math.abs(R.state.pos - expected(old, now)) >= 1) R.movedSeq = R.state.seq;
                         if (m.t === "play") { mem.drift = 0; mem.driftSeq = R.state.seq; } // their last status may predate the skip
@@ -372,7 +389,7 @@
                     { // playing, scheduled like a start so everyone changes together (a start still to come starts at it)
                         const old = R.state;
                         if (!old.paused && !(now < old.at && !finite(old.prev))) {
-                            const t = now + startLead(true);
+                            const t = now + startLead("rate");
                             R.state = settled(old);
                             R.state.pos = clampPos(expected(old, t)); R.state.at = t;
                             if (t > now) R.state.prev = t <= old.at && finite(old.prev) ? old.prev : old.rate;
@@ -411,6 +428,8 @@
                         clockCheck(pub, m.c, now);
                         if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
                         if (finite(m.sl) && m.sl >= 0) mem.rateLag = Math.min(m.sl, 2000);
+                        if (finite(m.pl) && m.pl >= 0) mem.startLag = Math.min(m.pl, 2000);
+                        if (finite(m.hl) && m.hl >= 0) mem.stopLag = Math.min(m.hl, 2000);
                         mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.follow = !!m.follow; mem.paused = !!m.paused; mem.buf = !!m.buf;
                         // at the end of their title a player may report 0: finished isn't behind
                         const finished = mem.dur > 0 && expected(R.state, at) >= mem.dur - 10;

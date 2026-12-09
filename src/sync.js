@@ -292,6 +292,7 @@
 
     function applyPlay(v, shouldPause) {
         pending.paused = !!shouldPause; pending.pausedAt = Date.now();
+        if (shouldPause && !v.paused) stopProbe = { v, t0: Clock.mono(), p0: posOf(v), r: realRate(v) || 1 };
         if (stremioCommand("paused", !!shouldPause)) return;
         try {
             if (shouldPause) v.pause();
@@ -323,21 +324,18 @@
         noteFrame(v, now);
         checkLag(v, now);
         checkStartLag(v, now);
-        if (pauseMark && !carried()) pauseMark = null;
-        // the room pauses: where we were at that moment says how far behind we are
-        if (S.rs.paused && !v.paused && carried() && !pauseMark) {
-            const f = frameAt(v, Math.min(S.rs.at, now), now);
-            if (f !== null) pauseMark = markPause(f, S.rs.pos);
-        }
-        if (S.rs.paused && !v.paused && pauseMark && pauseMark.until !== null) {
-            const left = pauseMark.until - posOf(v);
-            if (left > 0.02) { awaitStop(v, now, now + left / realRate(v) * 1000); return; }
+        checkStopLag(v, now);
+        // the room pauses: we stop on its frame at its moment (in place, up to 0.5 s either side), sent early by our stop time
+        if (S.rs.paused && !v.paused) {
+            const left = stopMoment(v, now) - stopLagOf(v) - now;
+            if (left > 20) { awaitStop(v, now, now + left); return; }
         }
         // a speed change isn't a start
         if (!S.rs.paused && startedSeq !== S.rs.seq && !(S.rs.prev > 0)) {
             const startAt = S.rs.at + (v.paused ? startShift(v) - startLagOf(v) : 0);
             if (startAt > now + 2) { awaitStart(v, now, startAt); return; }
-            startedSeq = S.rs.seq; pauseMark = null;
+            startedSeq = S.rs.seq;
+            if (v.paused) startProbe = { v, t0: now, p0: posOf(v) };
         }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         // a seek to this spot is already on its way (the player still shows where it was)
@@ -380,7 +378,7 @@
         startTimer = { seq, at, id: setTimeout(() => {
             startTimer = null;
             if (!S.rs || S.rs.paused || S.rs.seq !== seq) return;
-            startedSeq = seq; pauseMark = null;
+            startedSeq = seq;
             const p = getVideo();
             if (p && p.paused) { applyPlay(p, false); startProbe = { v: p, t0: Clock.mono(), p0: posOf(p) }; note("started together with the room"); }
             enforce(false);
@@ -412,7 +410,30 @@
         note("starts take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
     }
 
-    // our recent frames, to tell where we were when the room paused
+    // how far this player runs on after it's told to stop: timed stops are sent that much early
+    const STOP_LAG_KEY = "stremiosync-stop-lag";
+    let stopLags = {}, stopProbe = null;
+    try { stopLags = JSON.parse(localStorage.getItem(STOP_LAG_KEY)) || {}; } catch (e) { /* none yet */ }
+    const stopLagOf = (v) => { const n = stopLags[lagKind(v)]; return typeof n === "number" && isFinite(n) && n >= 0 ? n : 0; };
+    function checkStopLag(v, now) {
+        const p = stopProbe;
+        if (!p) return;
+        if (p.v !== v || seekingOf(v) || loadingAt >= p.t0 || now - p.t0 > 3000) { stopProbe = null; return; }
+        if (!v.paused) return;
+        // stopped once two frames 150 ms apart show the same position
+        const pts = trail.filter((x) => x.v === v && x.t >= p.t0).concat([frameNow(v, now)]);
+        const last = pts[pts.length - 1], prev = [...pts].reverse().find((x) => last.t - x.t >= 150);
+        if (!prev || Math.abs(last.p - prev.p) > 0.005) return;
+        stopProbe = null;
+        const lag = (last.p - p.p0) / p.r * 1000;
+        if (!(lag > -20 && lag < 1000)) return;
+        const k = lagKind(v), next = Math.round(Math.max(0, stopLags[k] === undefined ? lag : (stopLagOf(v) + lag) / 2));
+        stopLags[k] = next;
+        try { localStorage.setItem(STOP_LAG_KEY, JSON.stringify(stopLags)); } catch (e) { /* ignore */ }
+        note("stops take", Math.round(lag), "ms to reach this player: sent", next, "ms early from now on");
+    }
+
+    // our recent frames, to tell a clean measurement from one a jump spoiled
     let trail = [];
     const frameNow = (v, now) => ({ v, t: now, p: posOf(v), play: !v.paused, ok: !seekingOf(v) && readyOf(v) >= 3 });
     function noteFrame(v, now) {
@@ -420,39 +441,21 @@
         trail.push(frameNow(v, now));
         while (trail.length > 2 && now - trail[0].t > 3000) trail.shift();
     }
-    // our frame at local time t, worked out from the frames around it
-    function frameAt(v, t, now) {
-        const pts = trail.filter((x) => x.v === v).concat([frameNow(v, now)]);
-        for (let i = pts.length - 1; i > 0; i--) {
-            const a = pts[i - 1], b = pts[i];
-            if (a.t > t || t > b.t) continue;
-            const r = realRate(v) || 1, moved = b.p - a.p, span = b.t - a.t;
-            if (!a.ok || !b.ok || span <= 0 || moved < -0.02 || moved > span / 1000 * r * 1.5 + 0.1) return null;
-            if (!a.play && !b.play) return a.p;
-            if (a.play && b.play) return a.p + moved * (t - a.t) / span;
-            // it started or stopped in between: it played for as long as it moved
-            const ran = Math.max(0, moved) / r * 1000, from = a.play ? a.t : b.t - ran, to = a.play ? a.t + ran : b.t;
-            return a.p + Math.max(0, Math.min(t, to) - from) / 1000 * r;
-        }
-        return null;
-    }
-    // behind when the room pauses: we play on up to 0.5 s to close the gap, then stop
-    let pauseMark = null, stopTimer = null;
+    // when to stop for the room's pause: at its moment, or, in place, when we reach its frame (within 0.5 s of it)
     const SHIFT_LIMIT = 0.5;
-    function markPause(frame, room) {
-        const behind = room - frame;
-        return { until: behind >= 0.05 ? frame + Math.min(behind, SHIFT_LIMIT) : null };
+    let stopTimer = null;
+    function stopMoment(v, now) {
+        if (!carried()) return S.rs.at;
+        const reach = now + (S.rs.pos - posOf(v)) / (realRate(v) || 1) * 1000, shift = SHIFT_LIMIT * 1000 / (S.rs.rate || 1);
+        return Math.max(S.rs.at - shift, Math.min(S.rs.at + shift, reach));
     }
     function awaitStop(v, now, at) {
         const seq = S.rs.seq;
         if (stopTimer && stopTimer.seq === seq && Math.abs(stopTimer.at - at) < 20) return;
-        if (!stopTimer || stopTimer.seq !== seq) note("playing on", ((at - now) / 1000).toFixed(2), "s past the pause, to close our gap");
+        const off = at + stopLagOf(v) - S.rs.at;
+        if ((!stopTimer || stopTimer.seq !== seq) && Math.abs(off) >= 20) note("stopping", (Math.abs(off) / 1000).toFixed(2), "s", off > 0 ? "after" : "before", "the room, to close our gap");
         if (stopTimer) clearTimeout(stopTimer.id);
-        stopTimer = { seq, at, id: setTimeout(() => {
-            stopTimer = null;
-            if (pauseMark) pauseMark.until = null;
-            enforce(false);
-        }, Math.max(0, at - now)) };
+        stopTimer = { seq, at, id: setTimeout(() => { stopTimer = null; enforce(false); }, Math.max(0, at - now)) };
     }
     // at a start, a gap is closed by starting up to 0.5 s later (ahead) or earlier (behind, from when the play reaches us)
     function startShift(v) {
@@ -505,7 +508,8 @@
 
     const maxDiffNow = () => (inRoom() && S.room && S.room.maxDiff > 0 ? S.room.maxDiff : 0);
     // where a room state puts the room at local time t: a start stays put until then, a speed change runs at the old speed
-    const expectedAt = (rs, t) => rs.paused ? rs.pos : t <= rs.at ? rs.pos - (rs.prev > 0 ? (rs.at - t) / 1000 * rs.prev : 0) : rs.pos + (t - rs.at) / 1000 * (rs.rate || 1);
+    // a pause still to come plays until then
+    const expectedAt = (rs, t) => rs.paused ? (t < rs.at ? rs.pos - (rs.at - t) / 1000 * (rs.rate || 1) : rs.pos) : t <= rs.at ? rs.pos - (rs.prev > 0 ? (rs.at - t) / 1000 * rs.prev : 0) : rs.pos + (t - rs.at) / 1000 * (rs.rate || 1);
     // only a skip or a new title moves the room: until then, a player in place keeps its own frame
     const carried = () => !!(S.rs && positionedSeq === S.rs.seq);
     // how far behind a player in place may stay through pauses and plays
@@ -538,7 +542,7 @@
                     const p = getVideo();
                     if (p && !p.paused && catchingUp()) { catchupOff(); applyPlay(p, true); }
                     enforce(false);
-                }, gap / (realRate(v) || 1) * 1000) };
+                }, Math.max(0, gap / (realRate(v) || 1) * 1000 - stopLagOf(v))) };
             }
         } else {
             if (catchStop) { clearTimeout(catchStop.id); catchStop = null; }

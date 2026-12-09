@@ -107,32 +107,42 @@
             if (type === "seek") enforce(true);
             return;
         }
-        const roomPaused = !!(S.rs && S.rs.paused);
+        const pausing = !!(S.rs && S.rs.paused && S.rs.at > now), roomPaused = !!(S.rs && S.rs.paused) && !pausing;
+        // already on its way: the room's pause stops us
+        if (type === "pause" && pausing) return { held: false, runOn: !v.paused };
         // a pause or play never moves the room: only a skip does
         const pos = typeof o.pos === "number" ? o.pos : type === "seek" ? v.currentTime || 0 : S.rs ? expectedPos(now) : posOf(v);
         const rate = (S.rs && S.rs.rate) || 1;
         note("your", type, "at", fmt(pos), "→ sent to the room", isHost() ? "(as host)" : "");
-        if (type === "pause") pauseMark = carried() ? markPause(posOf(v), pos) : null;
         send({ t: type, pos, at: now, rate });
+        // a pause is scheduled by the room: we play on until it comes
+        if (type === "pause" && !roomPaused) {
+            const seq = S.rs && S.rs.seq;
+            note("playing on until the room's pause, to stop together");
+            setTimeout(() => {
+                if (!S.rs || S.rs.seq !== seq || S.rs.paused) return;
+                note("the room's pause didn't come within 1.5 s: paused here");
+                S.rs = { ...S.rs, paused: true, pos: expectedPos(Clock.mono()), at: Clock.mono() };
+                enforce(false);
+            }, 1500);
+            return { held: false, runOn: !v.paused };
+        }
         if (type === "seek") positionedSeq = null; // a skip moves the room: everyone is placed again
         S.rs = { paused: type === "pause" ? true : type === "play" ? false : roomPaused, pos, at: now, rate, seq: (S.rs && S.rs.seq) || 0 };
         const others = ((S.room && S.room.members) || []).some((m) => m.id !== S.you);
-        const othersWatching = ((S.room && S.room.members) || []).some((m) => m.id !== S.you && m.inPlayer);
         // a play starts at the room's scheduled moment: wait for it
-        if (type === "play" && othersWatching) { S.rs.paused = true; note("waiting for the room's start, to start together"); }
+        if (type === "play") { S.rs.paused = true; note("waiting for the room's start, to start together"); }
         // a skip holds until all have loaded (alone: until you have); in a room that doesn't wait, only briefly
         if (type === "seek" && !roomPaused) { S.rs.paused = true; S.rs.hold = true; if (!roomWaits() && others) S.rs.brief = true; }
-        // behind: we play on a moment to close the gap, and pause after
-        const runOn = type === "pause" && !v.paused && !!pauseMark && pauseMark.until !== null;
         if (!o.viaStremio) enforce(false);
-        else if (runOn) setTimeout(() => enforce(false), 0);
-        return { held: type === "play" && !!S.rs.paused, runOn };
+        return { held: type === "play" && !!S.rs.paused, runOn: false };
     }
 
     const roomWaits = () => !!(inRoom() && S.room && S.room.wait);
     // loaded and in place for the room's current state
     function inPlaceFor(v, now) {
-        if (!v || !S.rs || !sameMedia() || betweenStreams(v) || atEnd(v) || !!v.paused !== !!S.rs.paused || noticeVideo(v) === true) return false;
+        const roomPaused = !!S.rs && S.rs.paused && !(S.rs.at > now);
+        if (!v || !S.rs || !sameMedia() || betweenStreams(v) || atEnd(v) || !!v.paused !== roomPaused || noticeVideo(v) === true) return false;
         const off = posOf(v) - expectedPos(now);
         // since the room last moved: behind by what it allows, we catch up; ahead, we ease back (further ahead is seeked once playing)
         if (Math.abs(off) > 1.0 && !(carried() && (off < 0 ? -off <= owedLimit() : off <= Math.max(1.0, catchupAt() + 2)))) return false;
@@ -270,7 +280,7 @@
             send({
                 t: "status", key, inPlayer: !!key && notice !== true, paused: v ? !!v.paused : true,
                 buf: !!v && (readyOf(v) < 3 || notice === true),
-                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(), sl: v ? lagOf(v) : undefined,
+                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(), sl: v ? lagOf(v) : undefined, pl: v ? startLagOf(v) : undefined, hl: v ? stopLagOf(v) : undefined,
                 dur: v && notice !== true && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
                 rdy: inPlace ? S.rs.seq : undefined,
                 pick: pickingNow,
