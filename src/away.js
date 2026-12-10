@@ -2,19 +2,20 @@
     // a room that remembers its host waits for them. On Nostr nobody runs the room meanwhile: every player stops at the
     // same spot (the host's last beat, carried on by the silence we allow) and the room drops its title 5 minutes on.
     // A server does the same itself, in rooms only the host controls.
-    let nostrAway = null; // { at, dropAt, others, joining, dropped }, local ms
+    let nostrAway = null; // { at, dropAt, online, joining, dropped }, local ms
     let lastHost = null; // the host as last seen, shown while they're gone
     let roomEnded = false; // the room dropped its title for want of its host (a server says so with "end")
     function hostAway(info) {
         const a = nostrAway;
-        if (info.joining) { if (!a) { nostrAway = { joining: true, others: true }; render(); } return; }
-        if (a && !a.joining) { if (a.others !== info.others) { a.others = info.others; render(); } checkDrop(); return; }
+        if (info.joining) { if (!a) { nostrAway = { joining: true, online: true }; render(); } return; }
+        if (a && !a.joining) { if (a.online !== info.online) { a.online = info.online; render(); } checkDrop(); return; }
         const now = Clock.mono();
         const at = typeof info.lastBeat === "number" && clock.ready ? Math.min(now, clock.toLocal(info.lastBeat + Nostr.T.hostSilent)) : now;
-        nostrAway = { at, dropAt: at + Nostr.T.hostGone, others: info.others };
+        nostrAway = { at, dropAt: at + Nostr.T.hostGone, online: info.online };
         if (S.rs && S.room && S.room.media && S.room.media.key) {
             const { hold, brief, catchup, skip, starting, waiting, prev, ...st } = S.rs;
             S.rs = { ...st, paused: true, pos: Math.max(0, expectedAt(S.rs, at)), at, rate: S.rs.rate || 1 };
+            positionedSeq = null; // our player went on past that spot meanwhile: back to it
             note("the host disconnected: the room stopped at", fmt(S.rs.pos));
             enforce(true);
         }
@@ -38,14 +39,14 @@
         render();
     }
     setInterval(checkDrop, 1000);
-    // the host is gone: { dropAt: when the room's title goes (local ms), locked: playback waits for them, others: the
-    // room's members are heard, joining: never let in }
+    // the host is gone: { dropAt: when the room's title goes (local ms), locked: playback waits for them, online: our own
+    // connection works, joining: never let in }
     function awayInfo() {
         if (!S.session) return null;
         if (viaNostr()) return nostrAway && { ...nostrAway, locked: !nostrAway.dropped };
         const r = S.room;
         if (!r || typeof r.hostGone !== "number") return null;
-        return { dropAt: typeof r.dropAt === "number" ? clock.toLocal(r.dropAt) : null, locked: !!r.rememberHost && r.mode === "host", others: true };
+        return { dropAt: typeof r.dropAt === "number" ? clock.toLocal(r.dropAt) : null, locked: !!r.rememberHost && r.mode === "host" && !!(r.media && r.media.key), online: true };
     }
     // nothing you press moves the room while it waits for its host
     const hostLocked = () => { const a = awayInfo(); return !!(a && a.locked && !isHost()); };
@@ -56,9 +57,9 @@
     }
     function awayLine(a) {
         if (a.joining) return "The host disconnected. You'll join once they're back.";
-        if (!a.others) return "Waiting for the room: nobody in it can be heard right now.";
+        if (!a.online) return "Waiting for the room: nobody in it can be heard right now.";
         const left = awayLeft(a);
-        return "The host disconnected." + (left !== null ? " The room's video ends in " + fmt(Math.ceil(left / 1000)) + " unless they return." : "");
+        return "The host disconnected." + (left !== null ? " The room's video ends in " + fmt(Math.ceil(left / 1000)) + " unless the host returns." : "");
     }
     function noteHost() {
         const h = ((S.room && S.room.members) || []).find((m) => m.host);

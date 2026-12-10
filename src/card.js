@@ -64,8 +64,8 @@
     function awayCard(a) {
         const h = lastHost || { id: S.room.hostId, name: "?" };
         const left = awayLeft(a);
-        const title = a.others ? "The host disconnected" : "Waiting for the room";
-        const sub = left !== null ? "The room's video ends in " + fmt(Math.ceil(left / 1000)) + " unless they return" : a.others ? "The room continues once they're back" : "Nobody in it can be heard right now";
+        const title = a.online ? "The host disconnected" : "Waiting for the room";
+        const sub = left !== null ? "The room's video ends in " + fmt(Math.ceil(left / 1000)) + " unless the host returns" : a.online ? "The room continues once the host is back" : "Nobody in it can be heard right now";
         const frac = left !== null ? Math.max(0, Math.min(1, left / Nostr.T.hostGone)) : -1;
         const html = `<div class="wait-people"><div class="wp gone" title="${esc(h.name)}"><div class="av" style="background:${colorFor(h.id)}33;color:${colorFor(h.id)}">${esc((h.name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(h.avatar))}" alt=""></div></div></div><div class="wait-title">${esc(title)}</div><div class="wait-sub">${esc(sub)}</div>${frac >= 0 ? `<div class="wait-bar"><i style="transform:scaleX(${frac.toFixed(3)})"></i></div>` : ""}`;
         if (waitEl.__html !== html) { waitEl.__html = html; waitEl.innerHTML = html; }

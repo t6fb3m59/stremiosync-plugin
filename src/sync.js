@@ -382,7 +382,11 @@
         const L = loadOf(currentVisit()), e = L && L.early;
         if (!e || e.done) return false;
         const gap = posOf(v) - exp;
-        if (S.rs.seq !== e.seq || S.rs.paused || !v.paused || gap <= 0.05) { e.done = true; return false; }
+        if (S.rs.seq !== e.seq || S.rs.paused || !v.paused || gap <= 0.05) {
+            e.done = true;
+            note("loading ahead: " + (S.rs.seq !== e.seq ? "the room moved" : S.rs.paused ? "the room paused" : !v.paused ? "the player started by itself" : "loaded " + (0.05 - gap).toFixed(2) + " s too late") + ", placed with the room instead");
+            return false;
+        }
         if (readyOf(v) < 3 || seekingOf(v)) return true;
         const at = now + gap / (S.rs.rate || 1) * 1000 - startLagOf(v);
         if (earlyTimer && Math.abs(earlyTimer.at - at) < 20) return true;
@@ -430,6 +434,10 @@
                 const a = of(k).sort((x, y) => x - y), h = a.length >> 1;
                 return !a.length ? def : Math.round(a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2);
             },
+            // the slowest of the last 5
+            max: (k, def) => (of(k).length ? Math.max(...of(k)) : def),
+            // the largest median of any kind
+            peak(def) { const all = Object.keys(m).map((k) => this.get(k, 0)); return all.length ? Math.max(...all) : def; },
             add(k, n) {
                 m[k] = of(k).slice(-4).concat([Math.round(n)]);
                 try { localStorage.setItem(key, JSON.stringify(m)); } catch (e) { /* ignore */ }

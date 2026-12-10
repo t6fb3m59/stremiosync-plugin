@@ -57,7 +57,7 @@
         const validRelay = (u) => typeof u === "string" && /^wss:\/\/[^\s/?#]+(\/[^\s?#]*)?$/i.test(u) && u.length < 200;
 
         // --- relay pool
-        function pool(urls, topic, onEvent, onCount) {
+        function pool(urls, topic, onEvent, onCount, onAccepted) {
             // rate-limited relays are skipped with backoff; repeated hard refusals drop them
             const relays = urls.map((url) => ({ url, ws: null, up: false, wait: 1000, rejects: 0, dead: false, timer: null, pauseUntil: 0, pauseMs: T.relayPause, log: [] }));
             const count = (r, what) => { const now = Date.now(); r.log.push([now, what]); while (r.log.length && now - r.log[0][0] > 60000) r.log.shift(); };
@@ -101,6 +101,7 @@
                     else if (a[0] === "OK") {
                         const why = String(a[3] || "");
                         count(r, a[2] ? "accepted" : "refused");
+                        if (a[2] && onAccepted) onAccepted(a[1]);
                         const p = pending.get(a[1]);
                         if (p) {
                             if (a[2] || /^duplicate:/i.test(why)) pending.delete(a[1]);
@@ -130,6 +131,8 @@
             relays.forEach(connect);
             return {
                 upCount,
+                // a relay took one of ours lately: our own connection works
+                acceptedWithin: (ms) => relays.some((r) => r.log.some(([at, what]) => what === "accepted" && Date.now() - at <= ms)),
                 up: () => relays.filter((r) => r.up).map((r) => r.url),
                 // routine traffic goes to two relays in turn, room changes to all
                 publish(ev, wide, key) {
@@ -508,19 +511,39 @@
                 }
             }
             const successor = () => [...R.members.values()].filter((m) => m.id !== self).sort((a, b) => a.order - b.order)[0];
-            return { handle, tick, successor, snapshot: () => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, media: { ...R.media }, rs: { ...R.state },
-                // where the room stops if this host goes quiet now: members pause at its last beat plus their patience
-                awayPos: clampPos(expected(R.state, (lastBeat || Clock.mono()) + T.hostSilent)) }), remembers: () => R.rememberHost };
+            // the members stopped hearing us in a room that remembers its host: stop where they did, drop the title when they do
+            function unheard(spot, drop, now) {
+                if (!R.media.key) return;
+                R.hold = null;
+                if (drop) {
+                    R.media = { key: "", title: "", src: [] };
+                    R.state = { paused: true, pos: 0, at: now, rate: R.state.rate, seq: R.state.seq + 1 };
+                    R.movedSeq = R.state.seq;
+                    emit(null, stateMsg("end", "", now));
+                    return;
+                }
+                if (R.state.paused && !R.state.hold) return;
+                const { hold, brief, catchup, ...st } = settled(R.state);
+                R.state = { ...st, pos: clampPos(expected(R.state, spot)), paused: true, at: now, seq: R.state.seq + 1 };
+                const me = R.members.get(self);
+                emit(null, stateMsg("away", me ? me.name : "", now, self));
+            }
+            return { handle, tick, successor, unheard, snapshot: (heardBeat) => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, media: { ...R.media }, rs: { ...R.state },
+                // where the room stops if this host goes quiet now: members pause at the last beat they heard plus their patience
+                awayPos: clampPos(expected(R.state, (heardBeat || lastBeat || Clock.mono()) + T.hostSilent)) }), remembers: () => R.rememberHost };
         }
 
         // --- a client's link to a Nostr room
         function open(sess, h, opts) {
             let closed = false, pl = null, keys = null, hub = null, hubPub = null, epoch = 0, lastHubAt = 0;
-            let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0;
+            let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0, upAt = 0;
             const started = Clock.mono(), seen = new Set(), seenOrder = [], firstBy = {};
             let staleHost = null; // since when the host's events only arrive too old
             // a room that remembers its host: without them nobody runs it. Others still heard tell it from our own trouble
             let lastOtherAt = 0, lastBeatS = null, away = false;
+            // hosting: when a relay last took one of our messages, and the last beat it took (what the members last heard)
+            let outAt = 0, outBeatS = null, unheardStep = 0;
+            const sentIds = new Map(); // event id -> beat time, or null
             let named = null;
             const relays = (sess.relays && sess.relays.filter(validRelay).length ? sess.relays.filter(validRelay) : DEFAULT_RELAYS).slice(0, 6);
             const later = (fn) => Promise.resolve().then(fn); // loopback without re-entrancy
@@ -540,7 +563,11 @@
                 kinds.push([now, (payload.m && payload.m.t) || "?"]);
                 while (kinds.length && now - kinds[0][0] > 60000) kinds.shift();
                 const wide = !(payload.m && ROUTINE.test(payload.m.t));
-                try { pl.publish(await makeEvent(keys.kp, keys.topic, await seal(keys.key, payload)), wide, wide ? replaces(payload) : null); } catch (e) { log.error("couldn't send a room message:", e); }
+                try {
+                    const ev = await makeEvent(keys.kp, keys.topic, await seal(keys.key, payload));
+                    if (hub && payload.k === "h") { sentIds.set(ev.id, payload.m.t === "beat" ? payload.m.s : null); if (sentIds.size > 200) sentIds.delete(sentIds.keys().next().value); }
+                    pl.publish(ev, wide, wide ? replaces(payload) : null);
+                } catch (e) { log.error("couldn't send a room message:", e); }
             }
             function hubOut(to, m) {
                 if (to === null || to === keys.kp.pub) later(() => deliver(m));
@@ -577,6 +604,7 @@
             function becomeHost(e, snap, greet) {
                 hub = makeHub(keys.code, keys.kp.pub, snap || h.snapshot() || {}, hubOut);
                 hubPub = keys.kp.pub; epoch = e; lastHubAt = Clock.mono(); welcomed = false;
+                outAt = Clock.mono(); outBeatS = null; unheardStep = 0; sentIds.clear();
                 h.resetClock(true);
                 log.info("hosting the room on Nostr (epoch " + e + ")");
                 if (greet) sayHello();
@@ -631,22 +659,33 @@
             function tick() {
                 if (closed || !keys) return;
                 const now = Clock.mono();
-                if (hub) { hub.tick(now); return; }
-                if (!up) { if (now - started > T.relays && !pl.upCount()) fatal("Couldn't reach any public Nostr relay. Check your internet connection, or use your own server."); return; }
+                if (hub) {
+                    // nobody has heard us for a while: the members stopped at our last beat plus their patience, and do the same 5 minutes on
+                    if (now - outAt > T.hostSilent && hub.remembers() && (unheardStep || hub.successor())) {
+                        const spot = (outBeatS === null ? outAt : outBeatS) + T.hostSilent, drop = now - spot > T.hostGone;
+                        if (unheardStep < (drop ? 2 : 1)) { unheardStep = drop ? 2 : 1; log.info(drop ? "unheard for 5 minutes: the room drops its title, as its members did" : "the room's members can't hear us: the room stops where they did"); hub.unheard(spot, drop, now); }
+                    }
+                    hub.tick(now);
+                    return;
+                }
+                // never reached one: give up; lost them later: keep trying
+                if (!up) { if (!joinStart && now - started > T.relays && !pl.upCount()) fatal("Couldn't reach any public Nostr relay. Check your internet connection, or use your own server."); return; }
                 if (staleHost && now - staleHost.since > 2 * T.hostSilent) { fatal(clockOff(staleHost.age, "ahead of")); return; }
                 if (!welcomed && hello && now - lastHello >= T.hello) sayHello();
                 const othersHeard = now - lastOtherAt < T.hostSilent;
-                if (hubPub === null) {
+                // a host we heard but who never let us in, and went quiet since we're connected: as good as none
+                const sinceUp = now - Math.max(lastHubAt, upAt);
+                if (hubPub === null || (!welcomed && sinceUp > T.join)) {
                     if (sess.snap && now - joinStart > T.resume) { becomeHost((Number(sess.snap.epoch) || 0) + 1, sess.snap, true); return; }
                     // members are there but nobody answers: the room's host is gone, and it remembers them
-                    if (!welcomed && othersHeard && now - joinStart > T.resume) { if (!away) { away = true; log.info("the room's members are there, its host isn't"); } h.hostAway({ joining: true, others: true }); return; }
-                    if (!welcomed && !staleHost && now - joinStart > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
+                    if (!welcomed && othersHeard && now - joinStart > T.resume) { if (!away) { away = true; log.info("the room's members are there, its host isn't"); } h.hostAway({ joining: true, online: true }); return; }
+                    if (!welcomed && !staleHost && now - Math.max(joinStart, upAt) > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
                     return;
                 }
                 // host went quiet in a room that remembers them: nobody takes over, everyone stops at the same spot
                 if (now - lastHubAt > T.hostSilent && h.remembersHost()) {
                     if (!away) { away = true; log.info("the host went quiet: the room waits for them"); }
-                    h.hostAway({ lastBeat: lastBeatS, others: othersHeard });
+                    h.hostAway({ lastBeat: lastBeatS, online: othersHeard || pl.acceptedWithin(T.hostSilent) });
                     return;
                 }
                 // host went quiet: next in line takes over (not while we're rate-limited ourselves)
@@ -674,14 +713,22 @@
             (async () => {
                 keys = await roomKeys(sess.code || newCode(), opts.seed);
                 if (closed) return;
+                const accepted = (id) => {
+                    if (!sentIds.has(id)) return;
+                    const s = sentIds.get(id);
+                    sentIds.delete(id);
+                    outAt = Clock.mono();
+                    if (s !== null) outBeatS = outBeatS === null ? s : Math.max(outBeatS, s);
+                    if (unheardStep) { unheardStep = 0; log.info("the room's members hear us again"); }
+                };
                 pl = pool(relays, keys.topic, onEvent, (n) => {
                     if (n > 0 && !up) {
-                        up = true;
+                        up = true; upAt = Clock.mono();
                         if (!joinStart) joinStart = Clock.mono();
                         if (!sess.code && !hub && !hubPub) becomeHost(1, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff, catchupAt: sess.catchupAt, aheadAt: sess.aheadAt, rememberHost: sess.rememberHost }, false);
                         h.open();
-                    } else if (n === 0 && up) { up = false; h.status("reconnecting"); }
-                });
+                    } else if (n === 0 && up) { up = false; welcomed = false; h.status("reconnecting"); } // the hello once back needs its welcome
+                }, accepted);
             })().catch((e) => fatal("Couldn't start a Nostr room: " + (e && e.message || e)));
 
             return {
@@ -698,7 +745,8 @@
                     return { sentLastMinute: byKind, relays: pl ? pl.traffic() : [], resends: pl ? pl.resends() : null };
                 },
                 hosting: () => !!hub,
-                snapshot: () => hub ? Object.assign({ epoch }, hub.snapshot()) : null,
+                // the last beat a relay took: what the members last heard, at most
+                snapshot: () => hub ? Object.assign({ epoch }, hub.snapshot(outBeatS)) : null,
                 relays: () => relays.slice(),
                 relayStatus: () => {
                     const up = pl ? pl.up() : [];
@@ -917,6 +965,9 @@
         render();
     }
     function leave(silent) {
+        // hosting a room that remembers its host: keep it as it is now, to come back to with the invite
+        const snap = nl && S.session && S.session.code ? nl.snapshot() : null;
+        if (snap && snap.rememberHost) { snap.savedAt = Date.now(); keepHosted(S.session.code, snap); if (silent) save(); }
         if (!silent) { settings.active = null; save(); }
         if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ t: "bye" })); } catch (e) { /* closing */ } }
         S.session = null; S.room = null; S.rs = null; S.you = null; nostrAway = null; lastHost = null; roomEnded = false;
