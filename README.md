@@ -72,7 +72,7 @@ Where new rooms go is set under **Servers** in the plugin's settings: public Nos
 
 ## Compatibility
 
-Rooms use protocol version **3**. A plugin and a server (or another member's plugin hosting a Nostr room) that speak different versions refuse each other with a clear message asking to update. Plugin 1.2.0 works with server 1.2.0.
+Rooms use protocol version **3**. A plugin and a server (or another member's plugin hosting a Nostr room) that speak different versions refuse each other with a clear message asking to update. Plugin 1.2.0 and later work with server 1.2.0 and later.
 
 StremioSync isn't actively tested alongside other Stremio Enhanced plugins. If it conflicts with one you use, please [open an issue](https://github.com/t6fb3m59/stremiosync-plugin/issues): compatibility reports are welcome.
 
