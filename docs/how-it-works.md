@@ -53,6 +53,8 @@ The plugin picks the first one that applies:
 3. **Built-in mpv, direct:** the plugin talks to mpv through the desktop-shell transport Stremio Enhanced injects (`window.ipc`). It sends `{type:6,args:['mpv-set-prop',['pause',…]]}` / `['mpv-command',['seek',t,'absolute']]`, follows `mpv-prop-change` events (`time-pos`, `pause`, `path`, `speed`) and extrapolates the position between them. A new file counts as loading until Stremio Enhanced's `mpv-event-video-ready` says it's ready (as Stremio's own player waits for), and a seek until mpv reports it done. The stand-in always says it has loaded, so its readiness comes from these same reports.
 4. **External players (VLC, mpv):** they run in their own windows with their own controls, which the plugin can't see or hold, so they can't be synced.
 
+Whether the stream has loaded, ended or failed comes from Stremio's own player, whichever of these plays it: its controller's `loaded` property and its `ended` and `error` events (see Who changed the player). A player counts as loaded only once Stremio has loaded the stream for this opening of the title, so a player that still shows the last title, or says it's ready before Stremio has told it to load anything (as the stand-in does), never counts. The end of the title is Stremio's end too: a stream cut short isn't. Position, seeking and speed still come from the player itself, which reports them more precisely. If the controller can't be found, the player's own reports are used.
+
 If no player can be controlled while you're in the player, the plugin says so instead of failing silently. `StremioSyncDebug().player` shows which path is in use.
 
 ## Starting playback

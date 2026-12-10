@@ -23,6 +23,7 @@
             obj.on("propValue", prop);
             obj.on("propChanged", prop);
             obj.on("ended", () => { const v = getVideo(); s.ended = { pos: v ? posOf(v) : 0 }; note("Stremio's player says the title ended"); });
+            obj.on("error", (e) => note("Stremio's player couldn't play the stream" + (e && e.message ? ": " + e.message : "") + (e && e.critical ? " (it gave up)" : "")));
         } catch (e) { log.error("couldn't listen to Stremio's player:", e); return; }
         // already loaded before we came: ask (nothing answers while there's no stream)
         try { fn.call(obj, { type: "observeProp", propName: "loaded" }); } catch (e) { /* nothing loaded */ }
