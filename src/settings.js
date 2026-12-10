@@ -17,12 +17,16 @@
         waitAll: false,
         maxDiff: "5", // seconds; "0" = off
         showGap: "always", // "always", "catchup" or "never"
-        catchupAt: "1", // seconds
+        catchupAt: "0.75", // seconds
+        aheadAt: "0.25", // seconds
         jumpBehind: "0", // seconds; "0" = never
         logLevel: "warn" // "warn", "info" or "debug"
     }, safeParse(localStorage.getItem(STORE_KEY)));
     applyLogLevel();
     delete settings.lastCode; // older versions kept the last room code across restarts
+    // 1 s was the default before 1.2.3 and is saved for everyone: moved to the new default once
+    let catchupMoved = false;
+    if (!settings.tolerances) { if (settings.catchupAt === "1") { settings.catchupAt = "0.75"; catchupMoved = true; } settings.tolerances = 1; save(); }
     if (settings.nameAuto === undefined) settings.nameAuto = true;
     if (!settings.name || (settings.nameAuto && settings.profileName)) settings.name = defaultName();
     if (!Array.isArray(settings.servers)) settings.servers = [];

@@ -591,10 +591,11 @@
         }
     }
 
-    // catch-up after 1.5 s beyond the threshold, at 1.1x (1.25x when far behind) until within 0.06 s.
-    // Ahead has no tolerance: eased back at 0.9x from 0.05 s ahead until in step.
-    const CATCHUP_DONE = 0.06, CATCHUP_AFTER_MS = 1500, AHEAD_START = 0.05, AHEAD_DONE = 0.02;
+    // catch-up after 1.5 s beyond the room's tolerance, at 1.1x (1.25x when far behind) until within 0.06 s;
+    // ahead, at 0.9x until within 0.05 s
+    const CATCHUP_DONE = 0.06, CATCHUP_AFTER_MS = 1500, AHEAD_DONE = 0.05;
     const catchupAt = () => (inRoom() && S.room && S.room.catchupAt > 0 ? S.room.catchupAt : myCatchupAt());
+    const aheadAt = () => (inRoom() && S.room && S.room.aheadAt > 0 ? S.room.aheadAt : myAheadAt());
     const jumpLimit = () => { const n = Number(settings.jumpBehind); return isFinite(n) && n > 0 ? n : Infinity; };
     const catchupRate = (drift) => drift > 0 ? 0.9 : drift < -1.5 ? 1.25 : 1.1;
     let catchupOn = false, catchupSince = 0, nudged = null;
@@ -630,8 +631,8 @@
             nudged = { v, base };
             return;
         }
-        // behind within the threshold (or barely ahead) the player is never touched
-        if (drift > 0 ? drift <= AHEAD_START : a <= catchupAt()) { catchupSince = 0; if (nudged) restoreRate(); return; }
+        // within the room's tolerances the player is never touched
+        if (drift > 0 ? drift <= aheadAt() : a <= catchupAt()) { catchupSince = 0; if (nudged) restoreRate(); return; }
         if (nudged) restoreRate();
         if (!catchupSince) { catchupSince = now; return; }
         if (now - catchupSince < CATCHUP_AFTER_MS || !uiBuilt) return;

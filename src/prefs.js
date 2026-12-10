@@ -8,9 +8,12 @@
         { key: "maxDiff", type: "select", label: "Room: Max time difference", def: "5",
             options: [{ label: "Off", value: "0" }, { label: "2 seconds", value: "2" }, { label: "5 seconds", value: "5" }, { label: "10 seconds", value: "10" }, { label: "30 seconds", value: "30" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. When someone falls further behind than this, everyone else pauses where they are while that person catches up (playing a little faster), then all continue together. Small gaps are caught up without pausing. Start now or play goes on without them until they're back within it." },
-        { key: "catchupAt", type: "select", label: "Room: Catch up when behind by more than", def: "1",
-            options: [{ label: "0.5 seconds", value: "0.5" }, { label: "1 second", value: "1" }, { label: "2 seconds", value: "2" }, { label: "3 seconds", value: "3" }, { label: "5 seconds", value: "5" }],
-            description: "The host's choice applies to everyone in the room; yours, to rooms you host. Up to this far behind the room, players play normally; further behind (for more than a moment), a player plays a little faster until it's back in step. After you click your gap to jump to the room, your player also closes smaller gaps this way. Ahead of the room there's no tolerance: it plays a little slower until it's back in step." },
+        { key: "catchupAt", type: "select", label: "Room: Catch up when behind by more than", def: "0.75",
+            options: [{ label: "0.5 seconds", value: "0.5" }, { label: "0.75 seconds", value: "0.75" }, { label: "1 second", value: "1" }, { label: "2 seconds", value: "2" }, { label: "3 seconds", value: "3" }, { label: "5 seconds", value: "5" }],
+            description: "The host's choice applies to everyone in the room; yours, to rooms you host. Up to this far behind the room, players play normally; further behind (for more than a moment), a player plays a little faster until it's back in step, and your gap turns from white to colour while it does. After you click your gap to jump to the room, your player also closes smaller gaps this way." },
+        { key: "aheadAt", type: "select", label: "Room: Slow down when ahead by more than", def: "0.25",
+            options: [{ label: "0.1 seconds", value: "0.1" }, { label: "0.25 seconds", value: "0.25" }, { label: "0.5 seconds", value: "0.5" }, { label: "1 second", value: "1" }, { label: "2 seconds", value: "2" }],
+            description: "The host's choice applies to everyone in the room; yours, to rooms you host. Up to this far ahead of the room, players play normally; further ahead (for more than a moment), a player plays a little slower until it's back in step, and your gap turns from white to colour while it does." },
         { key: "server", type: "input", label: "Server", def: "",
             description: "Just for you. Where new rooms go. Leave empty to meet through public Nostr relays: end-to-end encrypted, nothing to set up. Or enter your own StremioSync server (e.g. watch.example.org) or your own Nostr relays (e.g. wss://relay.example.com, several separated by commas); the plugin checks which it is. Invites always open their room wherever it is. (Normally this page shows a Servers list here instead, with a password for each server.)" },
         { key: "autoFollow", type: "toggle", label: "Open what the host plays", def: true,
@@ -66,14 +69,17 @@
     }
     // room rules for rooms you host; changes apply right away
     const myMaxDiff = () => { const n = Number(settings.maxDiff); return isFinite(n) && n > 0 ? n : 0; };
-    const myCatchupAt = () => { const n = Number(settings.catchupAt); return isFinite(n) && n > 0 ? n : 1; };
-    const roomRules = () => [settings.pauseWhen, settings.waitAll, settings.maxDiff, settings.catchupAt].join("/");
+    const myCatchupAt = () => { const n = Number(settings.catchupAt); return isFinite(n) && n > 0 ? n : 0.75; };
+    const myAheadAt = () => { const n = Number(settings.aheadAt); return isFinite(n) && n > 0 ? n : 0.25; };
+    const roomRules = () => [settings.pauseWhen, settings.waitAll, settings.maxDiff, settings.catchupAt, settings.aheadAt].join("/");
     function applyRoomRule() {
         if (!isHost() || !inRoom() || !S.room) return;
         if (S.room.pauseWhen !== undefined && S.room.pauseWhen !== settings.pauseWhen) send({ t: "pauseWhen", pauseWhen: settings.pauseWhen });
         if (S.room.wait !== undefined && S.room.wait !== !!settings.waitAll) send({ t: "wait", wait: !!settings.waitAll });
         if (S.room.maxDiff !== undefined && S.room.maxDiff !== myMaxDiff()) send({ t: "maxDiff", maxDiff: myMaxDiff() });
         if (S.room.catchupAt !== undefined && S.room.catchupAt !== myCatchupAt()) send({ t: "catchupAt", catchupAt: myCatchupAt() });
+        // only rooms that know the rule get it (server 1.2.0 doesn't: each player there uses their own)
+        if (S.room.aheadAt !== undefined && S.room.aheadAt !== myAheadAt()) send({ t: "aheadAt", aheadAt: myAheadAt() });
     }
 
     async function initPrefs() {
@@ -94,7 +100,7 @@
             for (const p of PREFS) {
                 const v = await seAPI.getSetting(p.key);
                 // the settings page only shows stored values, so store the defaults
-                if (v === null || v === undefined) await seAPI.saveSetting(p.key, settings[p.key]);
+                if (v === null || v === undefined || (p.key === "catchupAt" && catchupMoved && v === "1")) await seAPI.saveSetting(p.key, settings[p.key]);
                 else values[p.key] = v;
             }
             applyPrefs(values);

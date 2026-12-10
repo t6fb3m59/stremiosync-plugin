@@ -172,7 +172,8 @@
             const clampPos = (p) => finite(p) ? Math.min(Math.max(p, 0), 1e6) : 0;
             const validRate = (r) => finite(r) && r >= 0.25 && r <= 4;
             const cleanDiff = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 0;
-            const cleanCatchup = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 1;
+            const cleanCatchup = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 0.75;
+            const cleanAhead = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 0.25;
             const cleanSrc = (a) => Array.isArray(a) ? a.filter((f) => typeof f === "string" && /^[0-9a-f]{16}$/.test(f)).slice(0, 4) : [];
             const cleanName = (s) => { s = String(s || "").replace(/[\u0000-\u001f\u007f]/g, "").trim(); return s ? [...s].slice(0, 24).join("").trim() : "Guest"; };
             const rs = snap.rs || {};
@@ -180,7 +181,7 @@
                 host: self, mode: snap.mode === "host" ? "host" : "shared", members: new Map(),
                 pauseWhen: /^(off|host|anyone)$/.test(snap.pauseWhen) ? snap.pauseWhen : "anyone",
                 wait: snap.wait === true, hold: null,
-                maxDiff: cleanDiff(snap.maxDiff), catchupAt: cleanCatchup(snap.catchupAt), excused: [],
+                maxDiff: cleanDiff(snap.maxDiff), catchupAt: cleanCatchup(snap.catchupAt), aheadAt: cleanAhead(snap.aheadAt), excused: [],
                 media: { key: snap.media && typeof snap.media.key === "string" ? snap.media.key : "", title: snap.media && typeof snap.media.title === "string" ? snap.media.title : "", src: cleanSrc(snap.media && snap.media.src) },
                 state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0, ...(rs.prev > 0 ? { prev: rs.prev } : {}) },
             };
@@ -193,7 +194,7 @@
             // 0 under 0.15 s, else tenths
             const shownDrift = (d) => Math.abs(d) < 0.15 ? 0 : Math.round(d * 10) / 10;
             const build = () => ({
-                code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
+                code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
                 members: [...R.members.values()].sort((a, b) => a.order - b.order).map((m) => {
                     const e = { id: m.id, name: m.name, host: m.id === R.host, inPlayer: m.inPlayer, pick: !!m.picking, cant: !!m.cant, paused: m.paused, buf: m.buf, same: !!m.key && m.key === R.media.key };
                     if (finite(m.drift)) e.drift = shownDrift(m.drift);
@@ -412,6 +413,7 @@
                     case "go": if ((isHost || R.mode === "shared") && R.hold) { if (R.hold.catchup) R.excused = R.hold.waiting.slice(); release(now); } break;
                     case "maxDiff": if (isHost) { R.maxDiff = cleanDiff(m.maxDiff); if (!R.maxDiff) { R.excused = []; if (R.hold && R.hold.catchup) release(now); } sendRoom(now); } break;
                     case "catchupAt": if (isHost) { R.catchupAt = cleanCatchup(m.catchupAt); sendRoom(now); } break;
+                    case "aheadAt": if (isHost) { R.aheadAt = cleanAhead(m.aheadAt); sendRoom(now); } break;
                     case "wait": if (isHost && typeof m.wait === "boolean") { R.wait = m.wait; if (!m.wait) release(now); sendRoom(now); } break;
                     case "media":
                         mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.key;
@@ -485,7 +487,7 @@
                 }
             }
             const successor = () => [...R.members.values()].filter((m) => m.id !== self).sort((a, b) => a.order - b.order)[0];
-            return { handle, tick, successor, snapshot: () => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, media: { ...R.media }, rs: { ...R.state } }) };
+            return { handle, tick, successor, snapshot: () => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, media: { ...R.media }, rs: { ...R.state } }) };
         }
 
         // --- a client's link to a Nostr room
@@ -639,7 +641,7 @@
                     if (n > 0 && !up) {
                         up = true;
                         if (!joinStart) joinStart = Clock.mono();
-                        if (!sess.code && !hub && !hubPub) becomeHost(1, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff, catchupAt: sess.catchupAt }, false);
+                        if (!sess.code && !hub && !hubPub) becomeHost(1, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff, catchupAt: sess.catchupAt, aheadAt: sess.aheadAt }, false);
                         h.open();
                     } else if (n === 0 && up) { up = false; h.status("reconnecting"); }
                 });
@@ -797,14 +799,14 @@
                 open: () => {
                     if (!nl) return;
                     helloAt = Clock.mono();
-                    nl.send({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), room: sess.code || "", create: !sess.code, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt() });
+                    nl.send({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), room: sess.code || "", create: !sess.code, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt() });
                     clockBurst();
                 },
                 message: (m) => { if (S.session === sess) onMsg(m); },
                 status: (c) => { if (S.session === sess) { S.conn = c; render(); } },
                 fatal: (msg) => { if (S.session === sess) { nl = null; fail(msg); } },
                 resetClock: (hosting) => { resetClock(); if (!hosting) clockBurst(); },
-                snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: !!(S.room && S.room.wait), maxDiff: S.room && S.room.maxDiff, catchupAt: S.room && S.room.catchupAt, media: S.room && S.room.media, rs: S.rs }),
+                snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: !!(S.room && S.room.wait), maxDiff: S.room && S.room.maxDiff, catchupAt: S.room && S.room.catchupAt, aheadAt: S.room && S.room.aheadAt, media: S.room && S.room.media, rs: S.rs }),
                 members: () => ((S.room && S.room.members) || []).map((m) => m.id),
             }, { seed: settings.nostrSeed });
             return;
@@ -843,7 +845,7 @@
             if (ws !== sock || sock.readyState !== 1) return;
             helloAt = Clock.mono();
             sock.send(JSON.stringify(Object.assign({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), id,
-                create: !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt() }, room, auth ? { auth } : {})));
+                create: !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt() }, room, auth ? { auth } : {})));
             clockBurst();
         }
         sock.onmessage = (ev) => {

@@ -302,7 +302,7 @@
             case "create": {
                 readForm();
                 settings.createMode = val("mode") || "shared"; save();
-                withTarget((u) => startSession(u.nostr ? Object.assign(nostrSession("", u.relays), { create: true, mode: settings.createMode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt() })
+                withTarget((u) => startSession(u.nostr ? Object.assign(nostrSession("", u.relays), { create: true, mode: settings.createMode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt() })
                     : { url: u.url, label: u.label, code: Nostr.newCode(), create: true, mode: settings.createMode }));
                 break;
             }

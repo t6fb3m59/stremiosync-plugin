@@ -31,7 +31,7 @@
         return (d < 0 ? "+" : "\u2212") + fmtGap(Math.abs(d)); // + behind (your delay), − ahead
     }
     function paceText() {
-        if (!pace) return "Your gap to the room: " + liveGap() + " (+ behind, \u2212 ahead; caught up with speed beyond " + catchupAt() + " s)";
+        if (!pace) return "Your gap to the room: " + liveGap() + " (+ behind, \u2212 ahead; brought back with speed beyond " + catchupAt() + " s behind or " + aheadAt() + " s ahead)";
         return (pace.dir > 0 ? "Catching up: " + fmtGap(pace.gap) + " behind the room" : "Easing back: " + fmtGap(pace.gap) + " ahead of the room") + (pace.why ? " (" + pace.why + ")" : "");
     }
     function paintPace() {
