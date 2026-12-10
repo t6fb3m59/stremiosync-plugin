@@ -18,12 +18,12 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 
 ## Features
 
-- **No setup:** rooms run through public Nostr relays (or your own), encrypted with the room code. If the host leaves, the room moves to someone else.
+- **No setup:** rooms run through public Nostr relays (or your own), encrypted with the room code. If the host leaves, the room moves to someone else, or waits for them if it remembers its host.
 - **Tight sync:** NTP-style clock alignment, and plays and speed changes scheduled so everyone's player changes at the same moment, put everyone within milliseconds of each other. Pauses and plays also close small gaps (up to 0.5 s each), by stopping or starting a moment later or earlier, never by skipping. Up to 1 s behind the room (configurable) your player is otherwise never touched; further behind, it's caught up with a little extra speed. Ahead of the room it's eased back with a little less speed, and far off by a single seek.
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
 - **Follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the host's file from their own sources (by torrent, across debrid services and add-ons).
 - **Safe with debrid:** rooms only ever learn which title and episode is playing, never stream links or add-on addresses (which contain debrid API keys). Everyone plays through their own account.
-- **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone to load, a maximum time difference, and how far behind or ahead a player may be before its speed brings it back.
+- **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone, only the host or nobody to load, remember the host, a maximum time difference, and how far behind or ahead a player may be before its speed brings it back.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.
 - **Resilient:** automatic reconnects, rooms that survive short outages, and relays that limit how often you send are worked around rather than dropped.
 

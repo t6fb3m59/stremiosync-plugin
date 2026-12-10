@@ -10,7 +10,7 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 // in this order, inside the plugin's function
 export const MODULES = [
     "base", "settings", "state", "links", "auth", "clock", "nostr", "player", "host-file", "start", "mpv-shell",
-    "controller", "sync", "gap", "card", "speed", "ui", "button", "prefs", "servers", "panel",
+    "controller", "sync", "gap", "card", "away", "speed", "ui", "button", "prefs", "servers", "panel",
 ];
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n?/g, "\n");

@@ -17,14 +17,16 @@
                 else { note("Stay paused"); sendPress({ t: "pause", pos: S.rs.pos, at: Clock.mono(), rate: S.rs.rate || 1 }); }
             });
         }
-        const ids = waitIds();
-        const show = ctlActive() && roomGate() && waitLocked() && ids.length > 0;
+        const ids = waitIds(), away = awayInfo();
+        const awayShown = ctlActive() && roomGate() && !!away && away.locked && !isHost();
+        const show = awayShown || (ctlActive() && roomGate() && waitLocked() && ids.length > 0);
         if (!show) {
             if (!waitEl.hidden && !waitEl.classList.contains("leaving")) { waitEl.classList.add("leaving"); setTimeout(() => { if (waitEl.classList.contains("leaving")) { waitEl.hidden = true; waitEl.classList.remove("leaving"); waitShown = []; } }, 220); }
             return;
         }
         waitEl.classList.remove("leaving");
         if (waitEl.hidden) { waitEl.hidden = false; waitShown = []; }
+        if (awayShown) { awayCard(away); return; }
         const members = (S.room && S.room.members) || [];
         const waited = members.filter((m) => ids.includes(m.id));
         const catchup = !!S.rs.catchup, picking = waited.some((m) => m.pick), onlyMe = waited.length === 1 && waited[0].id === S.you;
@@ -58,4 +60,15 @@
         const overlayHidden = !!document.querySelector('[class*="player-container"][class*="overlayHidden"],[class*="player-container"][class*="immersed"]');
         waitEl.classList.toggle("idle", overlayHidden);
     }
-
+    // the room waits for its host: their picture dimmed, and how long the room's video has left
+    function awayCard(a) {
+        const h = lastHost || { id: S.room.hostId, name: "?" };
+        const left = awayLeft(a);
+        const title = a.others ? "The host disconnected" : "Waiting for the room";
+        const sub = left !== null ? "The room's video ends in " + fmt(Math.ceil(left / 1000)) + " unless they return" : a.others ? "The room continues once they're back" : "Nobody in it can be heard right now";
+        const frac = left !== null ? Math.max(0, Math.min(1, left / Nostr.T.hostGone)) : -1;
+        const html = `<div class="wait-people"><div class="wp gone" title="${esc(h.name)}"><div class="av" style="background:${colorFor(h.id)}33;color:${colorFor(h.id)}">${esc((h.name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(h.avatar))}" alt=""></div></div></div><div class="wait-title">${esc(title)}</div><div class="wait-sub">${esc(sub)}</div>${frac >= 0 ? `<div class="wait-bar"><i style="transform:scaleX(${frac.toFixed(3)})"></i></div>` : ""}`;
+        if (waitEl.__html !== html) { waitEl.__html = html; waitEl.innerHTML = html; }
+        const overlayHidden = !!document.querySelector('[class*="player-container"][class*="overlayHidden"],[class*="player-container"][class*="immersed"]');
+        waitEl.classList.toggle("idle", overlayHidden);
+    }

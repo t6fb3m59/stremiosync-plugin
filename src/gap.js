@@ -67,7 +67,7 @@
     let lockStyle = null;
     function syncLockStyle() {
         // a skip's wait isn't locked: a press there pauses
-        const lock = ctlActive() && roomGate() && waitLocked() && !S.rs.skip;
+        const lock = ctlActive() && roomGate() && ((waitLocked() && !S.rs.skip) || hostLocked());
         if (!lockStyle) { lockStyle = document.createElement("style"); lockStyle.id = "stremiosync-lock"; }
         const css = lock ? '[class*="control-bar-buttons-container-"]>[class*="control-bar-button-"]:first-child,[class*="control-bar-button-"][title="Play"],[class*="control-bar-button-"][title="Pause"]{opacity:.35!important;cursor:not-allowed!important}' : "";
         if (lockStyle.textContent !== css) lockStyle.textContent = css;

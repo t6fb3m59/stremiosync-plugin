@@ -6,10 +6,11 @@
         const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes
         const CODE_LEN = 16; // ~79 bits
         const MAX_MEMBERS = 24;
-        const PROTO_V = 3;
+        const PROTO_V = 4;
         const T = { // ms
             tick: 500, hello: 3000, join: 10000, relays: 10000,
             hostSilent: 6000, // host silence before the next in line takes over
+            hostGone: 300000, // a room that remembers its host drops its title after this long without them
             electStep: 2000,
             resume: 4000,
             memberSilent: 12000,
@@ -18,7 +19,7 @@
             relaySilent: 5000,
             beat: 2000,
             maxLead: 500, maxRateLead: 500, startMargin: 30, defaultDelay: 60, // same as the server
-            holdMax: 30000, skipHold: 500, // skipHold: a skip in a room that doesn't wait starts this long after the skipper has loaded
+            holdMax: 30000, skipHold: 500, // skipHold: in a room that doesn't wait, a play starts this long after whoever pressed has loaded
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
             maxAge: 300, // seconds: older events are dropped as replays; clocks can be this far apart
@@ -180,11 +181,17 @@
             const R = {
                 host: self, mode: snap.mode === "host" ? "host" : "shared", members: new Map(),
                 pauseWhen: /^(off|host|anyone)$/.test(snap.pauseWhen) ? snap.pauseWhen : "anyone",
-                wait: snap.wait === true, hold: null,
+                wait: /^(everyone|host|off)$/.test(snap.wait) ? snap.wait : "off", rememberHost: snap.rememberHost === true, hold: null,
                 maxDiff: cleanDiff(snap.maxDiff), catchupAt: cleanCatchup(snap.catchupAt), aheadAt: cleanAhead(snap.aheadAt), excused: [],
                 media: { key: snap.media && typeof snap.media.key === "string" ? snap.media.key : "", title: snap.media && typeof snap.media.title === "string" ? snap.media.title : "", src: cleanSrc(snap.media && snap.media.src) },
                 state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0, ...(rs.prev > 0 ? { prev: rs.prev } : {}) },
             };
+            // a host back in a room that remembers them: paused where the members stopped, without its title once too late
+            const quiet = finite(snap.savedAt) ? Date.now() - snap.savedAt : 0;
+            if (R.rememberHost && quiet > T.hostSilent) {
+                R.state = { paused: true, pos: finite(snap.awayPos) ? clampPos(snap.awayPos) : R.state.pos, at: Clock.mono(), rate: R.state.rate, seq: R.state.seq + 1 };
+                if (quiet > T.hostSilent + T.hostGone) { R.media = { key: "", title: "", src: [] }; R.state.pos = 0; }
+            }
             R.movedSeq = R.state.seq; // the last skip or new title: statuses from before it are stale for "loaded here"
             let order = 0, dirty = false, lastRoom = 0, lastBeat = 0, rv = 0, lastView = null;
             // a scheduled start stays put until its time; a scheduled speed change runs at the old speed until then
@@ -194,9 +201,10 @@
             // 0 under 0.15 s, else tenths
             const shownDrift = (d) => Math.abs(d) < 0.15 ? 0 : Math.round(d * 10) / 10;
             const build = () => ({
-                code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
+                code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
                 members: [...R.members.values()].sort((a, b) => a.order - b.order).map((m) => {
-                    const e = { id: m.id, name: m.name, host: m.id === R.host, inPlayer: m.inPlayer, pick: !!m.picking, cant: !!m.cant, paused: m.paused, buf: m.buf, same: !!m.key && m.key === R.media.key };
+                    const e = { id: m.id, name: m.name, host: m.id === R.host, inPlayer: m.inPlayer, pick: !!m.picking, paused: m.paused, buf: m.buf, same: !!m.key && m.key === R.media.key };
+                    if (m.cant) e.cant = m.cant;
                     if (finite(m.drift)) e.drift = shownDrift(m.drift);
                     if (m.avatar !== undefined) e.avatar = m.avatar;
                     return e;
@@ -269,24 +277,29 @@
                 if (arrived && !readyNow && !R.state.paused) m.driftSeq = -1;
                 if (arrived && !readyNow) holdForNewcomer(pub, m.name, now);
                 // latecomers to a hold are waited for too
-                if (R.hold && !R.hold.catchup && (m.picking || w) && !m.cant && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
+                if (R.hold && !R.hold.catchup && (covers(pub) || R.hold.presser || R.members.size <= 1) && (m.picking || w) && !m.cant && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
                 checkHold(now);
             }
-            // "wait for everyone": hold until all players have loaded (alone: always, for your own player)
-            // a play from a pause always waits for whoever is still loading the spot; otherwise a skip holds briefly
-            function beginHold(old, fresh, now, skipper) {
-                const full = R.wait || R.members.size <= 1 || (old.paused && !fresh);
-                if (R.state.paused || !(full || skipper)) return false;
+            // whose loading the room's rule waits for
+            const covers = (pub) => R.wait === "everyone" || (R.wait === "host" && pub === R.host);
+            // hold a new play until those the rule waits for have loaded (alone: always, for your own player);
+            // a room that doesn't wait holds only briefly, for whoever pressed
+            function beginHold(old, fresh, now, presser) {
+                if (R.state.paused) return false;
+                const full = R.wait === "everyone" || R.members.size <= 1;
                 const pos = clampPos(expected(R.state, now));
                 const sameSpot = !fresh && Math.abs(pos - expected(old, now)) < 1;
                 // members already loaded at this spot (by a status since the last jump) aren't waited for
                 const loadedHere = (m) => m.readySeq === old.seq || (m.driftSeq >= R.movedSeq && finite(m.drift) && Math.abs(m.drift) < 1 && !m.buf);
-                // a new title also waits for whoever is following the room there
-                const waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer || m.follow : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)))
+                // a new title also waits for whoever is following the room there; whoever announced it has loaded it
+                let waiting = [...R.members.values()].filter((m) => (m.picking || (fresh ? m.inPlayer || m.follow : m.watching)) && !m.cant && !(sameSpot && loadedHere(m)) && !(fresh && m.id === presser))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
-                if (!waiting.length) return false;
-                R.state = { ...settled(R.state), pos, at: now, paused: true, hold: true, ...(full ? {} : { brief: true }) };
-                R.hold = { waiting, since: now, catchup: false, skipper: full ? null : skipper };
+                const hostOnly = !full && R.wait === "host" && waiting.includes(R.host);
+                if (hostOnly) waiting = [R.host];
+                const brief = !full && !hostOnly;
+                if (!waiting.length || (brief && !waiting.includes(presser))) return false;
+                R.state = { ...settled(R.state), pos, at: now, paused: true, hold: true, ...(brief ? { brief: true } : {}) };
+                R.hold = { waiting, since: now, catchup: false, presser: brief ? presser : null };
                 dirty = true;
                 return true;
             }
@@ -306,8 +319,8 @@
                 const picking = R.hold.waiting.some((id) => { const m = R.members.get(id); return !!(m && m.picking); });
                 const limit = R.hold.catchup ? Infinity : picking ? T.holdPickMax : T.holdMax;
                 if (!R.hold.waiting.length || now - R.hold.since > limit) release(now);
-                // the skipper has loaded: start shortly, with whoever has loaded by then
-                else if (R.hold.skipper && !R.hold.waiting.includes(R.hold.skipper)) release(now, now + Math.max(startLead(), T.skipHold));
+                // whoever pressed has loaded: start shortly, with whoever has loaded by then
+                else if (R.hold.presser && !R.hold.waiting.includes(R.hold.presser)) release(now, now + Math.max(startLead(), T.skipHold));
             }
             // "max time difference": wait for anyone too far behind
             function checkDiff(pub, name, at, now) {
@@ -326,7 +339,7 @@
                 emit(null, stateMsg("catchup", name, now, pub));
             }
             function holdForNewcomer(pub, name, now) {
-                if (!R.wait || R.state.paused || R.hold) return;
+                if (!covers(pub) || R.state.paused || R.hold) return;
                 const old = R.state;
                 R.state = { ...old, seq: old.seq + 1 };
                 if (beginHold(old, false, now)) {
@@ -391,7 +404,7 @@
                         if (held || prev) dirty = true;
                         if (Math.abs(R.state.pos - expected(old, now)) >= 1) R.movedSeq = R.state.seq;
                         if (m.t === "play") { mem.drift = 0; mem.driftSeq = R.state.seq; } // their last status may predate the skip
-                        if (!(m.t === "play" && held)) beginHold(old, false, now, m.t === "seek" ? pub : null);
+                        if (!(m.t === "play" && held)) beginHold(old, false, now, pub);
                         pressed(m.t);
                         break;
                     }
@@ -411,10 +424,18 @@
                         break;
                     }
                     case "go": if ((isHost || R.mode === "shared") && R.hold) { if (R.hold.catchup) R.excused = R.hold.waiting.slice(); release(now); } break;
-                    case "maxDiff": if (isHost) { R.maxDiff = cleanDiff(m.maxDiff); if (!R.maxDiff) { R.excused = []; if (R.hold && R.hold.catchup) release(now); } sendRoom(now); } break;
-                    case "catchupAt": if (isHost) { R.catchupAt = cleanCatchup(m.catchupAt); sendRoom(now); } break;
-                    case "aheadAt": if (isHost) { R.aheadAt = cleanAhead(m.aheadAt); sendRoom(now); } break;
-                    case "wait": if (isHost && typeof m.wait === "boolean") { R.wait = m.wait; if (!m.wait) release(now); sendRoom(now); } break;
+                    case "maxDiff": if (isHost && finite(m.maxDiff)) { R.maxDiff = cleanDiff(m.maxDiff); if (!R.maxDiff) { R.excused = []; if (R.hold && R.hold.catchup) release(now); } sendRoom(now); } break;
+                    case "catchupAt": if (isHost && finite(m.catchupAt) && m.catchupAt > 0) { R.catchupAt = cleanCatchup(m.catchupAt); sendRoom(now); } break;
+                    case "aheadAt": if (isHost && finite(m.aheadAt) && m.aheadAt > 0) { R.aheadAt = cleanAhead(m.aheadAt); sendRoom(now); } break;
+                    case "wait":
+                        if (isHost && /^(everyone|host|off)$/.test(m.wait)) {
+                            R.wait = m.wait;
+                            // a wait the rule no longer makes ends now
+                            if (R.hold && !R.hold.catchup && !R.hold.presser && m.wait !== "everyone") release(now);
+                            sendRoom(now);
+                        }
+                        break;
+                    case "rememberHost": if (isHost && typeof m.rememberHost === "boolean") { R.rememberHost = m.rememberHost; sendRoom(now); } break;
                     case "media":
                         mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.key;
                         if (isHost && mem.key && mem.key !== R.media.key) {
@@ -424,7 +445,7 @@
                             R.state = { paused: !!m.paused, pos: clampPos(m.pos), at, rate: 1, seq: R.state.seq + 1 };
                             R.movedSeq = R.state.seq;
                             for (const x of R.members.values()) { x.watching = watchingNow(x); x.dur = 0; }
-                            beginHold(old, true, now);
+                            beginHold(old, true, now, pub);
                             dirty = true;
                             emit(null, stateMsg("media", mem.name, now, pub));
                             return;
@@ -439,11 +460,11 @@
                         break;
                     case "status":
                         clockCheck(pub, m.c, now);
-                        if (finite(m.d) && m.d >= 0) mem.delay = Math.min(m.d, 2000);
-                        if (finite(m.sl) && m.sl >= 0) mem.rateLag = Math.min(m.sl, 2000);
-                        if (finite(m.pl) && m.pl >= 0) mem.startLag = Math.min(m.pl, 2000);
-                        if (finite(m.hl) && m.hl >= 0) mem.stopLag = Math.min(m.hl, 2000);
-                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = !!m.cant; mem.follow = !!m.follow; mem.paused = !!m.paused; mem.buf = !!m.buf;
+                        // the timings are required: a status without them is from another release
+                        if (![m.d, m.sl, m.pl, m.hl].every(finite) || (m.cant !== undefined && m.cant !== "open" && m.cant !== "play")) break;
+                        const lag = (n) => n >= 0 && n <= 2000 ? n : undefined;
+                        mem.delay = lag(m.d) ?? mem.delay; mem.rateLag = lag(m.sl) ?? mem.rateLag; mem.startLag = lag(m.pl) ?? mem.startLag; mem.stopLag = lag(m.hl) ?? mem.stopLag;
+                        mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.inPlayer; mem.picking = !!m.pick && !m.inPlayer; mem.cant = m.cant || null; mem.follow = !!m.follow; mem.paused = !!m.paused; mem.buf = !!m.buf;
                         // at the end of their title a player may report 0: finished isn't behind
                         const finished = mem.dur > 0 && expected(R.state, at) >= mem.dur - 10;
                         mem.drift = m.inPlayer && mem.key && mem.key === R.media.key && finite(m.pos) && !finished ? clampPos(m.pos) - expected(R.state, at) : undefined;
@@ -487,7 +508,9 @@
                 }
             }
             const successor = () => [...R.members.values()].filter((m) => m.id !== self).sort((a, b) => a.order - b.order)[0];
-            return { handle, tick, successor, snapshot: () => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, media: { ...R.media }, rs: { ...R.state } }) };
+            return { handle, tick, successor, snapshot: () => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, media: { ...R.media }, rs: { ...R.state },
+                // where the room stops if this host goes quiet now: members pause at its last beat plus their patience
+                awayPos: clampPos(expected(R.state, (lastBeat || Clock.mono()) + T.hostSilent)) }), remembers: () => R.rememberHost };
         }
 
         // --- a client's link to a Nostr room
@@ -496,6 +519,8 @@
             let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0;
             const started = Clock.mono(), seen = new Set(), seenOrder = [], firstBy = {};
             let staleHost = null; // since when the host's events only arrive too old
+            // a room that remembers its host: without them nobody runs it. Others still heard tell it from our own trouble
+            let lastOtherAt = 0, lastBeatS = null, away = false;
             let named = null;
             const relays = (sess.relays && sess.relays.filter(validRelay).length ? sess.relays.filter(validRelay) : DEFAULT_RELAYS).slice(0, 6);
             const later = (fn) => Promise.resolve().then(fn); // loopback without re-entrancy
@@ -537,7 +562,7 @@
             }
             function deliver(m) {
                 if (closed || !m) return;
-                if (m.t === "beat") { if (!welcomed) return; if (m.seq > lastSeq) toHub({ t: "resync" }); h.message(m); return; }
+                if (m.t === "beat") { if (!welcomed) return; if (typeof m.s === "number") lastBeatS = m.s; if (m.seq > lastSeq) toHub({ t: "resync" }); h.message(m); return; }
                 if (m.t === "rejoin") { welcomed = false; sayHello(); return; }
                 if (m.t === "handoff") { becomeHost(epoch + 1, null, true); return; }
                 // the first answer to any of our hellos (one resent before the answer came gets one too)
@@ -584,6 +609,7 @@
                     return;
                 }
                 if (p.k === "c") {
+                    if (ev.pubkey !== hubPub) lastOtherAt = Clock.mono();
                     if (hub && hub.handle(ev.pubkey, p.m, Clock.mono()) === "handoff") stepDown();
                     return;
                 }
@@ -599,6 +625,7 @@
                     else return;
                 }
                 lastHubAt = Clock.mono();
+                if (away) { away = false; log.info("the host is back"); h.hostBack(); if (welcomed) toHub({ t: "resync" }); }
                 deliver(p.m);
             }
             function tick() {
@@ -608,9 +635,18 @@
                 if (!up) { if (now - started > T.relays && !pl.upCount()) fatal("Couldn't reach any public Nostr relay. Check your internet connection, or use your own server."); return; }
                 if (staleHost && now - staleHost.since > 2 * T.hostSilent) { fatal(clockOff(staleHost.age, "ahead of")); return; }
                 if (!welcomed && hello && now - lastHello >= T.hello) sayHello();
+                const othersHeard = now - lastOtherAt < T.hostSilent;
                 if (hubPub === null) {
                     if (sess.snap && now - joinStart > T.resume) { becomeHost((Number(sess.snap.epoch) || 0) + 1, sess.snap, true); return; }
+                    // members are there but nobody answers: the room's host is gone, and it remembers them
+                    if (!welcomed && othersHeard && now - joinStart > T.resume) { if (!away) { away = true; log.info("the room's members are there, its host isn't"); } h.hostAway({ joining: true, others: true }); return; }
                     if (!welcomed && !staleHost && now - joinStart > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
+                    return;
+                }
+                // host went quiet in a room that remembers them: nobody takes over, everyone stops at the same spot
+                if (now - lastHubAt > T.hostSilent && h.remembersHost()) {
+                    if (!away) { away = true; log.info("the host went quiet: the room waits for them"); }
+                    h.hostAway({ lastBeat: lastBeatS, others: othersHeard });
                     return;
                 }
                 // host went quiet: next in line takes over (not while we're rate-limited ourselves)
@@ -626,7 +662,8 @@
                 closed = true;
                 clearInterval(timer);
                 if (keys) {
-                    if (hub) { const s = hub.successor(); if (s) hub.handle(keys.kp.pub, { t: "promote", id: s.id }, Clock.mono()); }
+                    // a room that remembers its host keeps them: they're back with the invite
+                    if (hub) { const s = hub.successor(); if (s && !hub.remembers()) hub.handle(keys.kp.pub, { t: "promote", id: s.id }, Clock.mono()); }
                     else publish({ k: "c", m: { t: "bye" } });
                 }
                 const p = pl;
@@ -641,7 +678,7 @@
                     if (n > 0 && !up) {
                         up = true;
                         if (!joinStart) joinStart = Clock.mono();
-                        if (!sess.code && !hub && !hubPub) becomeHost(1, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff, catchupAt: sess.catchupAt, aheadAt: sess.aheadAt }, false);
+                        if (!sess.code && !hub && !hubPub) becomeHost(1, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff, catchupAt: sess.catchupAt, aheadAt: sess.aheadAt, rememberHost: sess.rememberHost }, false);
                         h.open();
                     } else if (n === 0 && up) { up = false; h.status("reconnecting"); }
                 });
@@ -714,20 +751,15 @@
         if (clock.add(t0, r, m.s, t3)) { S.rtt = Math.round(t3 - t0 - (m.s - r)); clockChecked = true; }
     }
 
-    // ID per server and room so rooms can't be linked; random when creating
+    // ID per server and room, the creator's too (so a host gets their room back with the invite): rooms can't be linked
     async function slotId(sess) {
         if (sess.slot) return sess.slot;
-        let id;
-        if (!sess.code) id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-        else {
-            const enc = new TextEncoder(), seed = Uint8Array.from(settings.nostrSeed.match(/../g), (x) => parseInt(x, 16));
-            const key = await crypto.subtle.importKey("raw", seed, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-            const where = String(sess.url || "").trim().toLowerCase().replace(/\/+$/, "") + "|" + String(sess.code).toUpperCase().replace(/[^A-Z0-9]/g, "");
-            const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode("stremiosync/server-slot/v1|" + where)));
-            id = Array.from(mac.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
-        }
-        sess.slot = id;
-        return id;
+        const enc = new TextEncoder(), seed = Uint8Array.from(settings.nostrSeed.match(/../g), (x) => parseInt(x, 16));
+        const key = await crypto.subtle.importKey("raw", seed, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        const where = String(sess.url || "").trim().toLowerCase().replace(/\/+$/, "") + "|" + String(sess.code).toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode("stremiosync/server-slot/v1|" + where)));
+        sess.slot = Array.from(mac.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+        return sess.slot;
     }
     let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lastFromServer = 0, restartAt = 0;
     // the signature this connection's welcome must carry
@@ -779,6 +811,9 @@
     }
     function startSession(sess) {
         leave(true);
+        // a room you hosted that remembers you: back as its host if nobody else runs it
+        const kept = sess.nostr && sess.code && !sess.snap && settings.hosted && settings.hosted[sess.code];
+        if (kept) { sess.snap = kept; note("you hosted this room: back as its host unless someone runs it"); }
         S.session = sess;
         S.sessionAt = Date.now();
         followOnWelcome = true;
@@ -799,14 +834,17 @@
                 open: () => {
                     if (!nl) return;
                     helloAt = Clock.mono();
-                    nl.send({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), room: sess.code || "", create: !sess.code, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt() });
+                    nl.send(Object.assign({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), room: sess.code || "", create: !sess.code, mode: sess.mode }, newRoomRules()));
                     clockBurst();
                 },
                 message: (m) => { if (S.session === sess) onMsg(m); },
                 status: (c) => { if (S.session === sess) { S.conn = c; render(); } },
                 fatal: (msg) => { if (S.session === sess) { nl = null; fail(msg); } },
                 resetClock: (hosting) => { resetClock(); if (!hosting) clockBurst(); },
-                snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: !!(S.room && S.room.wait), maxDiff: S.room && S.room.maxDiff, catchupAt: S.room && S.room.catchupAt, aheadAt: S.room && S.room.aheadAt, media: S.room && S.room.media, rs: S.rs }),
+                hostAway: (info) => { if (S.session === sess) hostAway(info); },
+                hostBack: () => { if (S.session === sess) hostBack(); },
+                remembersHost: () => !!(S.room && S.room.rememberHost),
+                snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: S.room && S.room.wait, maxDiff: S.room && S.room.maxDiff, catchupAt: S.room && S.room.catchupAt, aheadAt: S.room && S.room.aheadAt, rememberHost: !!(S.room && S.room.rememberHost), media: S.room && S.room.media, rs: S.rs }),
                 members: () => ((S.room && S.room.members) || []).map((m) => m.id),
             }, { seed: settings.nostrSeed });
             return;
@@ -845,7 +883,7 @@
             if (ws !== sock || sock.readyState !== 1) return;
             helloAt = Clock.mono();
             sock.send(JSON.stringify(Object.assign({ t: "hello", v: PROTO, name: settings.name, avatar: myAvatar(), id,
-                create: !!sess.create, mode: sess.mode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt() }, room, auth ? { auth } : {})));
+                create: !!sess.create }, sess.create ? Object.assign({ mode: sess.mode }, newRoomRules()) : {}, room, auth ? { auth } : {})));
             clockBurst();
         }
         sock.onmessage = (ev) => {
@@ -873,7 +911,7 @@
     }
     function fail(msg) {
         settings.active = null; save();
-        S.session = null; S.room = null; S.rs = null; S.you = null;
+        S.session = null; S.room = null; S.rs = null; S.you = null; nostrAway = null; lastHost = null; roomEnded = false;
         S.conn = "error"; S.connMsg = msg;
         closeLinks();
         render();
@@ -881,7 +919,7 @@
     function leave(silent) {
         if (!silent) { settings.active = null; save(); }
         if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ t: "bye" })); } catch (e) { /* closing */ } }
-        S.session = null; S.room = null; S.rs = null; S.you = null;
+        S.session = null; S.room = null; S.rs = null; S.you = null; nostrAway = null; lastHost = null; roomEnded = false;
         S.conn = "idle"; S.connMsg = ""; S.rtt = -1;
         closeLinks();
         sentKey = null;
@@ -925,6 +963,8 @@
         S.room = m;
         const key = m.media && m.media.key;
         if (key && key !== prevKey) followPending = true;
+        if (key) roomEnded = false;
+        noteHost();
         maybeFollow();
         render();
     }
@@ -990,6 +1030,7 @@
                 const startToCome = !S.rs.hold && !S.rs.paused && S.rs.at > Clock.mono();
                 if (startToCome && ((myStart && (!m.by || m.byId === S.you)) || (skipSeq !== null && m.action === "resume"))) S.rs.starting = true;
                 rsAt = ++arrivals;
+                if (m.action === "end") { roomEnded = true; note("the host stayed away: the room stopped its video"); }
                 if (Array.isArray(m.waiting)) S.rs.waiting = m.waiting;
                 if (keep) positionedSeq = m.state.seq;
                 if (wentOn) { positionedSeq = m.state.seq; note("the room went on without you: catching up from where you are"); }
@@ -1002,7 +1043,9 @@
                     const what = { pause: "pause", play: "play", seek: "skip", rate: "speed change" }[u.type] || u.type;
                     if (m.ref || !(S.session && S.session.nostr)) { note("your", what, "was lost with the connection: the room never got it"); toast("Your " + what + " didn't reach the room. Try again.", true); }
                 }
-                if (m.by && !mine && m.action && m.action !== "sync" && m.action !== "revert") {
+                // the room waiting for its host says so itself, without a pop-up
+                const hostKept = m.action === "away" && S.room && S.room.rememberHost && m.byId === S.room.hostId;
+                if (m.by && !mine && !hostKept && m.action && m.action !== "sync" && m.action !== "revert") {
                     const verbs = { play: "pressed play", pause: "paused", left: "left the player", away: "dropped out, paused for everyone", seek: "jumped to " + fmt(m.state.pos), media: "started " + ((S.room && S.room.media && S.room.media.title) || "a new title"), wait: "opened the title: waiting for them to load", catchup: "is behind: waiting for them to catch up", rate: "set the speed to " + (+(m.state.rate || 1).toFixed(2)) + "×" };
                     if (verbs[m.action]) toast(m.by + " " + verbs[m.action]);
                 }

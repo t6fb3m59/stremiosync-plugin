@@ -56,6 +56,7 @@
         x = Math.min(RATE_MAX, Math.max(RATE_MIN, x));
         const base = S.rs.rate || 1, keep = appliedRate || base;
         if (Math.abs(x - base) < 0.001) return keep;
+        if (hostLocked()) { note("speed", x + "x does nothing: the room waits for its host"); return keep; }
         if (!canControl()) {
             note("speed", x + "x refused: only the host sets the room's speed");
             toast("Only the host sets the speed", true);
@@ -82,6 +83,7 @@
     function localAction(type, v, opts) {
         const now = Clock.mono(), o = opts || {};
         if (noticeVideo(v) === true) { note("your", type, "on the add-on's notice video → not sent"); return; }
+        if (hostLocked()) { note("your", type, "does nothing: the room waits for its host"); if (type === "seek") enforce(true); return; }
         if (!canControl()) {
             note("your", type, "refused: only the host controls playback");
             toast("Only the host controls playback", true);
@@ -116,12 +118,13 @@
         // a play starts at the room's scheduled moment: wait for it
         if (type === "play") { S.rs.paused = true; S.rs.starting = true; note("waiting for the room's start, to start together"); }
         // a skip holds until all have loaded (alone: until you have); in a room that doesn't wait, only briefly
-        if (type === "seek" && !roomPaused) { S.rs.paused = true; S.rs.hold = true; S.rs.skip = true; if (!roomWaits() && others) S.rs.brief = true; }
+        if (type === "seek" && !roomPaused) { S.rs.paused = true; S.rs.hold = true; S.rs.skip = true; if (roomWait() === "off" && others) S.rs.brief = true; }
         if (!o.viaStremio) enforce(false);
         return { held: type === "play" && !!S.rs.paused, runOn: false };
     }
 
-    const roomWaits = () => !!(inRoom() && S.room && S.room.wait);
+    // whose loading the room waits for: "everyone", "host" or "off" (only a moment, for whoever pressed)
+    const roomWait = () => (inRoom() && S.room && S.room.wait) || "off";
     // loaded and in place for the room's current state
     function inPlaceFor(v, now) {
         const roomPaused = !!S.rs && S.rs.paused && !(S.rs.at > now);
@@ -168,6 +171,12 @@
         syncLockStyle();
         if (!inRoom() || !S.room) { syncWaitCard(); if (v) last = { time: v.currentTime, paused: v.paused, wall: now }; return; }
         if (v) hook(v);
+        // how long this stream took to open, for loading ahead next time
+        if (v && load && load.key === key && !load.timed && stremioLoaded() === true && readyOf(v) >= 3) {
+            load.timed = true;
+            const ms = Clock.mono() - load.t0;
+            if (ms > 0 && ms < 60000) loadTimes.add("open", ms);
+        }
 
         // a host's new title is announced once it has started where Stremio put it, with its file's fingerprints
         if (v && key && isHost() && !vis.joined && !vis.settled) {
@@ -247,6 +256,8 @@
         const pickingNow = !key && !!(rk2 && (onTitlePage(rk2) || opening === rk2 || (following && following.key === rk2))) && !(cantOpen && cantOpen.key === rk2);
         if (pickingNow !== lastPicking) { lastPicking = pickingNow; lastStatus = 0; }
         const cantNow = !!(cantOpen && cantOpen.key === rk2);
+        const cantPlayNow = !!key && key === rk2 && stremioFailed();
+        if (cantPlayNow !== lastCantPlay) { lastCantPlay = cantPlayNow; lastStatus = 0; if (cantPlayNow) note("Stremio's player can't play your stream of the room's title: the room won't wait for you"); }
         // we open what the host plays, so a new title waits for us (not one without a page to open)
         const followNow = settings.autoFollow && !isHost() && !(rk2 && !titlePage(rk2));
         if (followNow !== lastFollow) { lastFollow = followNow; lastStatus = 0; }
@@ -264,11 +275,11 @@
             send({
                 t: "status", key, inPlayer: !!key && notice !== true, paused: v ? !!v.paused : true,
                 buf: !!v && (readyOf(v) < 3 || notice === true),
-                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay(), sl: v ? lagOf(v) : undefined, pl: v ? startLagMax(v) : undefined, hl: v ? stopLagOf(v) : undefined,
+                pos: v ? posOf(v) : 0, at: rt, c: clockCheck(), d: hosting ? 0 : clock.oneWay() ?? DEFAULT_DELAY, sl: v ? lagOf(v) : 0, pl: v ? startLagMax(v) : 0, hl: v ? stopLagOf(v) : 0,
                 dur: v && notice !== true && v.duration > 0 && isFinite(v.duration) ? v.duration : 0,
                 rdy: inPlace ? S.rs.seq : undefined,
                 pick: pickingNow,
-                cant: cantNow || undefined,
+                cant: cantNow ? "open" : cantPlayNow ? "play" : undefined,
                 follow: followNow || undefined,
             });
         }

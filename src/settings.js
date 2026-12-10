@@ -14,8 +14,9 @@
         inviteLine: true, // a random line after the invite's link
         dock: "bars", // "bars" or "floating"
         pauseWhen: "anyone", // "anyone", "host" or "off"
-        waitAll: false,
-        maxDiff: "5", // seconds; "0" = off
+        waitFor: "off", // "everyone", "host" or "off"
+        rememberHost: false,
+        maxDiff: "0", // seconds; "0" = off
         showGap: "always", // "always", "catchup" or "never"
         catchupAt: "0.75", // seconds
         aheadAt: "0.25", // seconds
@@ -24,9 +25,16 @@
     }, safeParse(localStorage.getItem(STORE_KEY)));
     applyLogLevel();
     delete settings.lastCode; // older versions kept the last room code across restarts
-    // 1 s was the default before 1.2.3 and is saved for everyone: moved to the new default once
-    let catchupMoved = false;
-    if (!settings.tolerances) { if (settings.catchupAt === "1") { settings.catchupAt = "0.75"; catchupMoved = true; } settings.tolerances = 1; save(); }
+    // old defaults are saved for everyone: moved to the new ones once (the old value, by setting)
+    const movedPrefs = {};
+    if (!settings.tolerances) { if (settings.catchupAt === "1") { settings.catchupAt = "0.75"; movedPrefs.catchupAt = "1"; } settings.tolerances = 1; save(); }
+    if (!settings.untrusted) {
+        if (settings.maxDiff === "5") { settings.maxDiff = "0"; movedPrefs.maxDiff = "5"; }
+        // the toggle before 1.3: on waited for everyone
+        if (settings.waitAll === true) settings.waitFor = "everyone";
+        delete settings.waitAll;
+        settings.untrusted = 1; save();
+    }
     if (settings.nameAuto === undefined) settings.nameAuto = true;
     if (!settings.name || (settings.nameAuto && settings.profileName)) settings.name = defaultName();
     if (!Array.isArray(settings.servers)) settings.servers = [];

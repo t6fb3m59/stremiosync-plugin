@@ -1,7 +1,7 @@
     // --- sync engine
     let lastSeekFix = 0, last = null;
     // the room state this player was put in place for; after that, gaps are caught up rather than seeked
-    let positionedSeq = null, rdySent = null, lastPicking = false;
+    let positionedSeq = null, rdySent = null, lastPicking = false, lastCantPlay = false;
     let curKey = "", sentKey = null, titleSent = "", warnedKey = null, lastStatus = 0;
     const hooked = new WeakSet();
     let followPending = false, followOnWelcome = false;
@@ -332,6 +332,7 @@
         // the room waits for us: play on (faster) up to its position
         if (catchingUp()) { catchUpTo(v, S.rs.pos); return; }
         catchupHalted = false;
+        if (earlyStart(v, now, exp)) return;
         noteFrame(v, now);
         checkLag(v, now);
         checkStartLag(v, now);
@@ -374,6 +375,28 @@
         if (!nudged && Math.abs(realRate(v) - pace) > 0.001) roomRate(v, pace, now);
     }
 
+    // loaded ahead of the playing room: paused until the room reaches us, then started on time. Once the room has
+    // passed us (the load took longer) or moved, we play and catch up as usual
+    let earlyTimer = null;
+    function earlyStart(v, now, exp) {
+        const L = loadOf(currentVisit()), e = L && L.early;
+        if (!e || e.done) return false;
+        const gap = posOf(v) - exp;
+        if (S.rs.seq !== e.seq || S.rs.paused || !v.paused || gap <= 0.05) { e.done = true; return false; }
+        if (readyOf(v) < 3 || seekingOf(v)) return true;
+        const at = now + gap / (S.rs.rate || 1) * 1000 - startLagOf(v);
+        if (earlyTimer && Math.abs(earlyTimer.at - at) < 20) return true;
+        if (earlyTimer) clearTimeout(earlyTimer.id);
+        earlyTimer = { at, id: setTimeout(() => {
+            earlyTimer = null;
+            if (e.done || !S.rs || S.rs.seq !== e.seq || S.rs.paused) return;
+            e.done = true;
+            const p = getVideo();
+            if (p && p.paused) { positionedSeq = S.rs.seq; startedSeq = S.rs.seq; startProbe = { v: p, k: startKind(p), t0: Clock.mono(), p0: posOf(p) }; applyPlay(p, false); note("the room reached where we loaded: started with it"); }
+            enforce(false);
+        }, Math.max(0, at - now)) };
+        return true;
+    }
     // how far off a paused player may be: 0.4 s (a seek can make a browser player reload); mpv seeks paused cheaply,
     // and its loads start at whole seconds, so it's put exactly in place
     const pausedLimit = (v) => v.id === BRIDGE || v === mpvShell ? 0.1 : 0.4;

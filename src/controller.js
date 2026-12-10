@@ -34,7 +34,7 @@
         playerSays.set(obj, s);
         // an inner player forwards the same events to the controller: told once, by the controller
         const prop = (name, val) => {
-            if (name === "loaded") { s.loaded = val === true; if (!s.loaded) s.ended = null; }
+            if (name === "loaded") { s.loaded = val === true; if (!s.loaded) s.ended = null; else s.failed = null; }
             if (obj !== ctl) return;
             if (name === "volume" && typeof val === "number" && isFinite(val)) volumeNow = { volume: val, muted: !!(volumeNow && volumeNow.muted) };
             if (name === "muted" && typeof val === "boolean") volumeNow = { volume: volumeNow ? volumeNow.volume : 100, muted: val };
@@ -46,7 +46,7 @@
             obj.on("ended", () => { const v = getVideo(); s.ended = { pos: v ? posOf(v) : 0 }; if (obj === ctl) note("Stremio's player says the title ended"); });
             // said only when a load picks a different player: kept until then
             obj.on("implementationChanged", (m) => { s.player = m && typeof m.name === "string" ? m.name : null; if (obj === ctl && s.player) note("Stremio plays this stream with its " + s.player); });
-            obj.on("error", (e) => { if (obj === ctl) note("Stremio's player couldn't play the stream" + (e && e.message ? ": " + e.message : "") + (e && e.critical ? " (it gave up)" : "")); });
+            obj.on("error", (e) => { if (e && e.critical) s.failed = s.opened; if (obj === ctl) note("Stremio's player couldn't play the stream" + (e && e.message ? ": " + e.message : "") + (e && e.critical ? " (it gave up)" : "")); });
         } catch (e) { log.error("couldn't listen to Stremio's player:", e); return; }
         // already loaded before we came: ask (nothing answers while there's no stream)
         for (const name of ["loaded", "volume", "muted"]) try { fn.call(obj, { type: "observeProp", propName: name }); } catch (e) { /* nothing loaded */ }
@@ -64,6 +64,11 @@
     function stremioCantDrive() {
         const s = isPlayer() && ctl && playerSays.get(ctl);
         return !!(s && s.player && UNDRIVABLE.test(s.player));
+    }
+    // Stremio's player gave up on this opening's stream; a stream that loads clears it
+    function stremioFailed() {
+        const s = isPlayer() && ctl && playerSays.get(ctl);
+        return !!(s && s.failed && s.failed === openedNow() && !s.loaded);
     }
     // Stremio's player said the title ended, and it's still there
     function stremioEnded(v) {
@@ -180,6 +185,7 @@
             if (!roomGate()) return pass(action);
             const v = getVideo();
             if (!v || noticeVideo(v) === true) return pass(action); // an add-on's notice video: yours alone
+            if (hostLocked()) { note("your", name === "time" ? "seek" : val ? "pause" : "play", "does nothing: the room waits for its host"); return undefined; }
             if (name === "paused") {
                 const type = val ? "pause" : "play";
                 if (startPending(v, type)) {
@@ -235,7 +241,7 @@
     // another plugin moving the player (e.g. an intro skipper): treated as your seek. false: refused
     function otherPluginSeek(t) {
         if (!roomGate() || !isFinite(t)) return true;
-        if (!canControl()) { note("another plugin's seek refused: only the host controls playback"); return false; }
+        if (!canControl() || hostLocked()) { note("another plugin's seek refused:", hostLocked() ? "the room waits for its host" : "only the host controls playback"); return false; }
         const pos = Math.max(0, t);
         note("another plugin skipped to", fmt(pos), "→ sent to the room");
         pending.pos = pos; pending.posAt = Date.now();

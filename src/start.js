@@ -1,17 +1,24 @@
     // --- taking control of the start
     let load = null;
+    // how long opening a stream takes here (ms, the median of the last 5): a late player loads that far ahead of the room
+    const loadTimes = learned("stremiosync-load-time");
+    const MAX_EARLY_MS = 10000;
     // a load belongs to one opening of a title, which a reconnect's new visit keeps
     const loadOf = (vis) => (load && load.key === vis.key && load.opened === vis.openedAt ? load : null);
     function startDecision() {
         const key = mediaKey(), now = Date.now(), vis = currentVisit();
         const rk = S.room && S.room.media && S.room.media.key;
         const controlled = !!(key && inRoom() && S.rs && rk && rk === key);
-        // a new title in a waiting room starts paused; the room starts it once everyone has loaded
+        // a new title in a room that waits for everyone starts paused; the room starts it once everyone has loaded
         const show = (k) => String(k || "").split("/").slice(0, 2).join("/");
         const nextOfRoom = !!(rk && key && rk !== key && !key.startsWith("stream:") && show(rk) === show(key));
-        const holdStart = !controlled && !!key && roomWaits() && (isHost() || nextOfRoom);
-        load = { key, opened: vis.openedAt, at: now, controlled, holdStart, pos: controlled ? Math.max(0, expectedPos(Clock.mono())) : null, paused: controlled ? !!S.rs.paused : null, intended: null };
-        note(controlled ? "Stremio starts the room's title → starting it at " + fmt(load.pos) + (load.paused ? ", paused" : ", playing")
+        const holdStart = !controlled && !!key && roomWait() === "everyone" && (isHost() || nextOfRoom);
+        load = { key, opened: vis.openedAt, at: now, t0: Clock.mono(), controlled, holdStart, pos: controlled ? Math.max(0, expectedPos(Clock.mono())) : null, paused: controlled ? !!S.rs.paused : null, intended: null };
+        // joining a playing room: load where it will be once we've loaded, and start when it gets there
+        const lead = controlled && !S.rs.paused && !S.rs.hold && clockTrusted() ? Math.min(loadTimes.get("open", 0), MAX_EARLY_MS) : 0;
+        if (lead > 0) { load.pos += lead / 1000 * (S.rs.rate || 1); load.paused = true; load.early = { seq: S.rs.seq }; }
+        note(load.early ? "Stremio starts the room's title → loading it at " + fmt(load.pos) + ", " + (lead / 1000).toFixed(1) + " s ahead of the room (your usual load time), to start when the room gets there"
+            : controlled ? "Stremio starts the room's title → starting it at " + fmt(load.pos) + (load.paused ? ", paused" : ", playing")
             : holdStart ? "Stremio starts " + (isHost() ? "your new title" : "the show's next episode") + " → at its own start, paused until everyone has loaded"
             : "Stremio starts " + (key || "a stream") + " → left as Stremio intends");
         return load;

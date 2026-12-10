@@ -122,6 +122,7 @@ select option{background:var(--ss-modal)}
 .mem .who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .you{flex:none;font-size:11px;font-weight:600;color:var(--ss-faint)}
 .mem.host .av{box-shadow:0 0 0 2px var(--ss-notice)}
+.mem.gone .av{opacity:.45;filter:grayscale(1);box-shadow:none}.mem.gone .who{opacity:.6}
 .right{min-width:84px;flex:none;position:relative;display:flex;justify-content:flex-end;align-items:center;gap:8px;min-height:28px}
 .tag{font-size:12px;color:var(--ss-dim);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;cursor:default}.tag .ic{width:16px;height:16px}.tag.wait{color:var(--ss-notice)}
 .mk{display:none;height:28px;padding:0 11px;border-radius:calc(var(--ss-radius) - 3px);border:1px solid color-mix(in srgb,var(--ss-notice) 50%,transparent);background:color-mix(in srgb,var(--ss-notice) 8%,transparent);color:var(--ss-notice);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;transition:background-color var(--ss-ease),color var(--ss-ease)}
@@ -172,6 +173,7 @@ ${SERVERS_CSS}
 .wp-check{position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;border-radius:50%;display:none;place-items:center;font-size:10px;font-weight:800;
  background:var(--ss-action);color:#fff;box-shadow:0 0 0 2px var(--ss-modal)}
 .wp-check .ic{width:11px;height:11px;stroke-width:3.5}
+.wp.gone .av{opacity:.45;filter:grayscale(1);animation:none;box-shadow:0 0 0 2px var(--ss-line)}
 .wp.done{animation:wpout 600ms ease forwards}.wp.done .wp-check{display:grid}.wp.done .av{animation:none;box-shadow:0 0 0 2px var(--ss-action)}
 @keyframes wpout{0%,55%{opacity:1;width:34px;margin-left:0;transform:none}100%{opacity:0;width:0;margin-left:-10px;transform:scale(.6)}}
 @keyframes breathe{0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--ss-accent) 70%,transparent)}50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--ss-accent) 22%,transparent)}}

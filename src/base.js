@@ -3,7 +3,8 @@
     window.__stremioSync = true;
 
     const STORE_KEY = "stremiosync:v1";
-    const PROTO = 3;
+    const PROTO = 4;
+    const DEFAULT_DELAY = 60; // ms: how long the room's messages take to reach us, until measured (as the server assumes)
     // console output: errors always, the rest by the "Console log" setting
     const LOG_LEVELS = { warn: 1, info: 2, debug: 3 };
     let logLevel = 1;

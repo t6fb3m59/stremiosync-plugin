@@ -104,9 +104,10 @@
         if (v === "prefs") { const w = whereText(); panel.querySelectorAll(".where").forEach((el) => { if (el.innerHTML !== w) el.innerHTML = w; }); return; }
         if (v === "busy") {
             const s = S.session || {};
-            root.getElementById("busyText").textContent = (s.code ? (settings.hideCode ? "Joining the room" : "Joining room " + Nostr.showCode(s.code)) : "Creating a room") + "…";
+            const a = awayInfo();
+            root.getElementById("busyText").textContent = a && a.joining ? "The host disconnected" : (s.code ? (settings.hideCode ? "Joining the room" : "Joining room " + Nostr.showCode(s.code)) : "Creating a room") + "…";
             const rb = s.nostr ? relayNow(s) : null;
-            root.getElementById("busySub").textContent = s.nostr ? "via " + (rb.primary ? rb.kind + " " + rb.primary : s.label) : "on " + (s.label || "");
+            root.getElementById("busySub").textContent = a && a.joining ? "You'll join once they're back." : s.nostr ? "via " + (rb.primary ? rb.kind + " " + rb.primary : s.label) : "on " + (s.label || "");
             return;
         }
         if (v.startsWith("idle")) {
@@ -130,7 +131,8 @@
         }
         if (v !== "room") return;
         const sess = S.session || {};
-        setHTML(root.getElementById("conn"), S.conn !== "reconnecting" ? ""
+        const away = awayInfo();
+        setHTML(root.getElementById("conn"), S.conn !== "reconnecting" ? (away ? `<div class="banner" style="margin:0 0 14px">${esc(awayLine(away))}</div>` : "")
             : restarting() ? `<div class="banner" style="margin:0 0 14px">${esc(sess.label)} is restarting, back in a moment…</div>`
             : `<div class="banner" style="margin:0 0 14px">Connection lost, reconnecting to ${esc(sess.nostr ? (sess.relays || []).map(hostOf).join(", ") : sess.label)}…</div>`);
 
@@ -141,7 +143,10 @@
         const rm = S.room && S.room.media;
         const host = ((S.room && S.room.members) || []).find((m) => m.host);
         let what, how;
-        if (!rm || !rm.key) {
+        if ((!rm || !rm.key) && (roomEnded || (away && away.dropped))) {
+            what = `<div class="now idle">No video</div>`;
+            how = isHost() ? "The room stopped its video while you were gone. Open any title: everyone else will follow." : "The host was gone for 5 minutes, so the room stopped its video.";
+        } else if (!rm || !rm.key) {
             what = `<div class="now idle">Nothing playing yet</div>`;
             how = isHost() ? "Open any title: everyone else will follow." : "Waiting for the host to pick something…";
         } else {
@@ -150,7 +155,7 @@
             const at = S.rs ? fmt(expectedPos(Clock.mono())) : "";
             const bits = !S.rs ? [] : shownHold() ? [`<span>${S.rs.catchup ? "Waiting for someone to catch up at " : "Waiting for everyone to load at "}${esc(at)}</span>`]
                 : [S.rs.paused ? bit(ICON.pause, "Paused", at) : bit(ICON.play, "Playing", at)];
-            if (host && !host.inPlayer && host.id !== S.you) bits.push(bit(ICON.away, "The host isn't watching"));
+            if (host && !host.inPlayer && host.id !== S.you && !away) bits.push(bit(ICON.away, "The host isn't watching"));
             const same = sameFileAsHost();
             if (same !== null) bits.push(same ? bit(ICON.same, "You're playing the room's file") : bit(ICON.other, "You're playing a different file from the room's"));
             how = bits.join("");
@@ -184,12 +189,16 @@
             : `<div class="rule"><span>Playback control</span><span class="rule-val">${mode === "host" ? "Only the host" : "Everyone"}</span></div>`);
 
         // for the host, hovering someone shows "Make host"
-        const list = (S.room && S.room.members) || [];
+        let list = (S.room && S.room.members) || [];
+        // a server lets the host's slot go: shown as last seen while the room waits for them
+        if (away && lastHost && S.room && lastHost.id === S.room.hostId && !list.some((m) => m.id === lastHost.id)) list = [{ ...lastHost, host: true }].concat(list);
         setHTML(root.getElementById("mems"), list.map((m) => {
+            const gone = !!(away && m.host);
             // an icon per state, explained on hover
             const drift = typeof m.drift === "number" && Math.abs(m.drift) >= 0.15 ? m.drift : null;
             const waited = shownHold() && ((S.room && S.room.waiting) || []).includes(m.id);
-            const [icon, tip, extra, cls] = waited ? (S.rs.catchup ? [ICON.ahead, "Catching up: the room waits for them"] : m.pick ? [ICON.pick, "Choosing a source: the room waits for them"] : [ICON.wait, "Loading: the room waits for them"]).concat("", " wait")
+            const [icon, tip, extra, cls] = gone ? [ICON.away, "The host disconnected", "Disconnected", " gone"] : waited ? (S.rs.catchup ? [ICON.ahead, "Catching up: the room waits for them"] : m.pick ? [ICON.pick, "Choosing a source: the room waits for them"] : [ICON.wait, "Loading: the room waits for them"]).concat("", " wait")
+                : m.cant === "play" ? [ICON.cant, "Their player can't play this title's stream"]
                 : m.cant ? [ICON.cant, "None of their add-ons can open this title"]
                 : m.pick ? [ICON.pick, "Choosing a source"]
                 : !m.inPlayer ? [ICON.away, "Not watching: browsing Stremio"]
@@ -198,7 +207,7 @@
                 : [m.paused ? ICON.pause : ICON.play, (m.paused ? "Paused" : "Playing") + (drift === null ? ", in step with the room" : ", " + Math.abs(drift).toFixed(1) + " s " + (drift > 0 ? "behind" : "ahead of") + " the room"),
                     drift === null ? "" : (drift > 0 ? "+" : "−") + Math.abs(drift).toFixed(1) + "s"];
             const me = m.id === S.you, canPromote = isHost() && !m.host;
-            return `<div class="mem${m.host ? " host" : ""}${canPromote ? " can" : ""}">
+            return `<div class="mem${m.host ? " host" : ""}${gone ? " gone" : ""}${canPromote ? " can" : ""}">
               <div class="av" style="background:${colorFor(m.id)}33;color:${colorFor(m.id)}"${m.host ? ' title="Host: controls the room"' : ""}>${esc((m.name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(m.avatar))}" alt=""></div>
               <div class="nm"><span class="who">${esc(m.name)}</span>${me ? '<span class="you">you</span>' : ""}</div>
               <div class="right"><span class="tag${cls || ""}" title="${esc(tip)}" aria-label="${esc(tip)}">${icon}${extra ? `<span>${esc(extra)}</span>` : ""}</span>${canPromote ? `<button class="mk" data-promote="${esc(m.id)}" title="Give ${esc(m.name)} control of the room">Make host</button>` : ""}</div></div>`;
@@ -302,7 +311,7 @@
             case "create": {
                 readForm();
                 settings.createMode = val("mode") || "shared"; save();
-                withTarget((u) => startSession(u.nostr ? Object.assign(nostrSession("", u.relays), { create: true, mode: settings.createMode, pauseWhen: settings.pauseWhen, wait: !!settings.waitAll, maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt() })
+                withTarget((u) => startSession(u.nostr ? Object.assign(nostrSession("", u.relays), { create: true, mode: settings.createMode }, newRoomRules())
                     : { url: u.url, label: u.label, code: Nostr.newCode(), create: true, mode: settings.createMode }));
                 break;
             }
@@ -318,6 +327,14 @@
                 else note("Open room's title: the room has nothing to open");
                 break;
         }
+    }
+
+    // rooms you host that remember you, by code: the last 10, for a day
+    function keepHosted(code, snap) {
+        const h = settings.hosted && typeof settings.hosted === "object" ? settings.hosted : {};
+        if (snap) h[code] = snap; else delete h[code];
+        const keep = Object.entries(h).filter(([, s]) => s && Date.now() - s.savedAt < 24 * 3600 * 1000).sort((a, b) => b[1].savedAt - a[1].savedAt).slice(0, 10);
+        settings.hosted = Object.fromEntries(keep);
     }
 
     function init() {
@@ -347,7 +364,11 @@
             if (inRoom() && S.conn === "connected" && settings.active) {
                 settings.active.at = Date.now();
                 // hosting on Nostr: keep what's needed to resume
-                settings.active.snap = nl ? nl.snapshot() : null;
+                const snap = nl ? nl.snapshot() : null;
+                if (snap) snap.savedAt = Date.now();
+                settings.active.snap = snap;
+                // and in a room that remembers its host, to come back to it with the invite
+                if (snap && S.session.code) keepHosted(S.session.code, snap.rememberHost ? snap : null);
                 save();
             }
             render();

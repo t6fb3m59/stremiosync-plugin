@@ -3,9 +3,12 @@
         { key: "pauseWhen", type: "select", label: "Room: Pause when someone drops out", def: "anyone",
             options: [{ label: "Anyone", value: "anyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. Pause everyone when someone who was watching leaves the video, closes Stremio, crashes or loses their connection. People who haven't started watching yet don't count." },
-        { key: "waitAll", type: "toggle", label: "Room: Wait for everyone to load", def: false,
-            description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the room starts a title, jumps, or someone opens the title, it waits paused until everyone's player has loaded that point, then starts for everyone at once. Anyone still loading after 30 s is left to catch up. Even with this off, pressing play after a skip while paused waits for anyone still loading there." },
-        { key: "maxDiff", type: "select", label: "Room: Max time difference", def: "5",
+        { key: "waitFor", type: "select", label: "Room: Wait for clients to load", def: "off",
+            options: [{ label: "Everyone", value: "everyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
+            description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the room starts a title, jumps, or plays from a pause, it waits paused until those players have loaded that point, then starts them together. Everyone: every player, and anyone opening the title while it plays; whoever is still loading after 30 s is left to catch up. Only the host: just the host's player. Off: only a moment, for whoever pressed. Players that load later start where the room is." },
+        { key: "rememberHost", type: "toggle", label: "Room: Remember the host", def: false,
+            description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the host leaves or disconnects, nobody else becomes host. Where nobody else can control playback (rooms without a server, and rooms where only the host controls it), the room pauses until the host is back, and after 5 minutes it stops its video. The host gets the room back by joining again with the invite." },
+        { key: "maxDiff", type: "select", label: "Room: Max time difference", def: "0",
             options: [{ label: "Off", value: "0" }, { label: "2 seconds", value: "2" }, { label: "5 seconds", value: "5" }, { label: "10 seconds", value: "10" }, { label: "30 seconds", value: "30" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. When someone falls further behind than this, everyone else pauses where they are while that person catches up (playing a little faster), then all continue together. Small gaps are caught up without pausing. Start now or play goes on without them until they're back within it." },
         { key: "catchupAt", type: "select", label: "Room: Catch up when behind by more than", def: "0.75",
@@ -71,15 +74,13 @@
     const myMaxDiff = () => { const n = Number(settings.maxDiff); return isFinite(n) && n > 0 ? n : 0; };
     const myCatchupAt = () => { const n = Number(settings.catchupAt); return isFinite(n) && n > 0 ? n : 0.75; };
     const myAheadAt = () => { const n = Number(settings.aheadAt); return isFinite(n) && n > 0 ? n : 0.25; };
-    const roomRules = () => [settings.pauseWhen, settings.waitAll, settings.maxDiff, settings.catchupAt, settings.aheadAt].join("/");
+    const myWait = () => (/^(everyone|host|off)$/.test(settings.waitFor) ? settings.waitFor : "off");
+    // a new room's rules, all of them
+    const newRoomRules = () => ({ pauseWhen: settings.pauseWhen, wait: myWait(), maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt(), rememberHost: !!settings.rememberHost });
+    const roomRules = () => JSON.stringify(newRoomRules());
     function applyRoomRule() {
         if (!isHost() || !inRoom() || !S.room) return;
-        if (S.room.pauseWhen !== undefined && S.room.pauseWhen !== settings.pauseWhen) send({ t: "pauseWhen", pauseWhen: settings.pauseWhen });
-        if (S.room.wait !== undefined && S.room.wait !== !!settings.waitAll) send({ t: "wait", wait: !!settings.waitAll });
-        if (S.room.maxDiff !== undefined && S.room.maxDiff !== myMaxDiff()) send({ t: "maxDiff", maxDiff: myMaxDiff() });
-        if (S.room.catchupAt !== undefined && S.room.catchupAt !== myCatchupAt()) send({ t: "catchupAt", catchupAt: myCatchupAt() });
-        // only rooms that know the rule get it (server 1.2.0 doesn't: each player there uses their own)
-        if (S.room.aheadAt !== undefined && S.room.aheadAt !== myAheadAt()) send({ t: "aheadAt", aheadAt: myAheadAt() });
+        for (const [k, v] of Object.entries(newRoomRules())) if (S.room[k] !== v) send({ t: k, [k]: v });
     }
 
     async function initPrefs() {
@@ -100,7 +101,7 @@
             for (const p of PREFS) {
                 const v = await seAPI.getSetting(p.key);
                 // the settings page only shows stored values, so store the defaults
-                if (v === null || v === undefined || (p.key === "catchupAt" && catchupMoved && v === "1")) await seAPI.saveSetting(p.key, settings[p.key]);
+                if (v === null || v === undefined || (p.key in movedPrefs && v === movedPrefs[p.key])) await seAPI.saveSetting(p.key, settings[p.key]);
                 else values[p.key] = v;
             }
             applyPrefs(values);
