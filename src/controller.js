@@ -16,12 +16,13 @@
     function listenTo(obj, fn) {
         if (playerSays.has(obj)) return;
         // a controller first seen now was mounted for this title; a reused one counts again from its next load
-        const s = { opened: openedNow(), loaded: null };
+        const s = { opened: openedNow(), loaded: null, ended: null };
         playerSays.set(obj, s);
-        const prop = (name, val) => { if (name === "loaded") s.loaded = val === true; };
+        const prop = (name, val) => { if (name === "loaded") { s.loaded = val === true; if (!s.loaded) s.ended = null; } };
         try {
             obj.on("propValue", prop);
             obj.on("propChanged", prop);
+            obj.on("ended", () => { const v = getVideo(); s.ended = { pos: v ? posOf(v) : 0 }; note("Stremio's player says the title ended"); });
         } catch (e) { log.error("couldn't listen to Stremio's player:", e); return; }
         // already loaded before we came: ask (nothing answers while there's no stream)
         try { fn.call(obj, { type: "observeProp", propName: "loaded" }); } catch (e) { /* nothing loaded */ }
@@ -33,6 +34,12 @@
         if (s && s.opened === o) return s.loaded === true;
         // no controller after a while: it isn't coming
         return !ctl && Date.now() - o.at > 3000 ? null : false;
+    }
+    // Stremio's player said the title ended, and it's still there
+    function stremioEnded(v) {
+        const s = ctl && playerSays.get(ctl);
+        if (!s || s.opened !== openedNow()) return null;
+        return !!s.ended && posOf(v) >= s.ended.pos - 1;
     }
     function adoptController(obj, fn) {
         // the next episode reuses the controller, already wrapped: keep its wrapper
@@ -111,7 +118,7 @@
             // a load replaces any seek still on its way, and where it put the player
             if (action.type === "command" && action.commandName === "load") {
                 const s = playerSays.get(self);
-                if (s) { s.opened = openedNow(); s.loaded = false; }
+                if (s) { s.opened = openedNow(); s.loaded = false; s.ended = null; }
                 loadedAt = Date.now(); pending.pos = null; positionedSeq = null;
                 return pass(startCommand(action));
             }
