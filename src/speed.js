@@ -201,12 +201,13 @@
             send({ t: "media", key, title: name, src: rmT.src || [], pos: v ? v.currentTime || 0 : 0, paused: v ? !!v.paused : true, at: rt });
         }
 
-        // a player we can't control: say so
-        if (!v && key && now > vis.since + 6500 && warnedKey !== key) {
+        // a player we can't control: say so, as soon as Stremio says which it picked, or once none has shown up
+        const cantDrive = !!key && stremioCantDrive();
+        if (key && warnedKey !== key && (cantDrive || (!v && now > vis.since + 6500))) {
             warnedKey = key;
             toast("StremioSync can't control this player. Use Stremio's built-in player or the built-in mpv, then reopen the stream.", true);
         }
-        if (v) warnedKey = null;
+        if (v && !cantDrive) warnedKey = null;
 
         let unloaded = false;
         if (v && sameMedia() && S.rs) {

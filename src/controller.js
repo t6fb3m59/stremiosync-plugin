@@ -30,7 +30,7 @@
     function listenTo(obj, fn) {
         if (playerSays.has(obj)) return;
         // a controller first seen now was mounted for this title; a reused one counts again from its next load
-        const s = { opened: openedNow(), loaded: null, ended: null };
+        const s = { opened: openedNow(), loaded: null, ended: null, player: null };
         playerSays.set(obj, s);
         // an inner player forwards the same events to the controller: told once, by the controller
         const prop = (name, val) => {
@@ -44,6 +44,8 @@
             obj.on("propValue", prop);
             obj.on("propChanged", prop);
             obj.on("ended", () => { const v = getVideo(); s.ended = { pos: v ? posOf(v) : 0 }; if (obj === ctl) note("Stremio's player says the title ended"); });
+            // said only when a load picks a different player: kept until then
+            obj.on("implementationChanged", (m) => { s.player = m && typeof m.name === "string" ? m.name : null; if (obj === ctl && s.player) note("Stremio plays this stream with its " + s.player); });
             obj.on("error", (e) => { if (obj === ctl) note("Stremio's player couldn't play the stream" + (e && e.message ? ": " + e.message : "") + (e && e.critical ? " (it gave up)" : "")); });
         } catch (e) { log.error("couldn't listen to Stremio's player:", e); return; }
         // already loaded before we came: ask (nothing answers while there's no stream)
@@ -56,6 +58,12 @@
         if (s && s.opened === o) return s.loaded === true;
         // no controller after a while: it isn't coming
         return !ctl && Date.now() - o.at > 3000 ? null : false;
+    }
+    // the players Stremio can pick that we can't drive (the cast sender, YouTube's)
+    const UNDRIVABLE = /^(ChromecastSenderVideo|YouTubeVideo|YouTubeIFrameVideo)$/;
+    function stremioCantDrive() {
+        const s = isPlayer() && ctl && playerSays.get(ctl);
+        return !!(s && s.player && UNDRIVABLE.test(s.player));
     }
     // Stremio's player said the title ended, and it's still there
     function stremioEnded(v) {
