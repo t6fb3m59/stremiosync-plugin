@@ -73,7 +73,7 @@
     function goOpenTitle(key, page, play) {
         const auto = play || settings.autoSource;
         if (S.open) toggle();
-        noteVolume(getVideo());
+        noteVolume();
         if (lastVolume) carryVolume = { ...lastVolume, key, until: Date.now() + 120000 };
         pick = auto ? { key, since: Date.now(), firstLinkAt: 0, done: false } : null;
         arrivedFromRoom = { key, at: Date.now() };
@@ -163,7 +163,7 @@
             if (opened.key !== key) opened = { key, at: Date.now() };
             visit = { key, since: Date.now(), openedAt: opened.at, joined: !!(key && inRoom() && S.rs && rk === key), settled: false, atBoot: !!key && key === bootKey };
             pending = { paused: null, pausedAt: 0, pos: null, posAt: 0 };
-            appliedRate = null; rateQueue = [];
+            appliedRate = null; askedRate = null;
             if (key) note("entered", key, "→", visit.joined ? "the room's title" : "a title the room isn't on", S.rs ? "(room " + (S.rs.paused ? "paused" : "playing") + ")" : "");
         }
         return visit;
@@ -194,25 +194,24 @@
         pending.paused = true; pending.pausedAt = Date.now();
         try { v.autoplay = false; v.pause(); } catch (e) { /* ignore */ }
     }
-    // new web players start at full volume: carry the volume over when we open the title
+    // a new web player starts at full volume: carry Stremio's volume over when we open the room's title
     let lastVolume = null, carryVolume = null;
-    function noteVolume(v) {
-        if (carryVolume || !inRoom() || !v || v.id === BRIDGE || !(v instanceof HTMLMediaElement) || v.readyState < 1) return;
-        lastVolume = { volume: v.volume, muted: v.muted };
+    function noteVolume() {
+        if (carryVolume || !inRoom() || !volumeNow || stremioLoaded() !== true) return;
+        lastVolume = { ...volumeNow };
     }
-    function restoreVolume(v) {
+    // once Stremio has loaded the title, through Stremio, so its volume control agrees
+    function restoreVolume() {
         const c = carryVolume;
-        if (!c || v.id === BRIDGE || !(v instanceof HTMLMediaElement)) return;
+        if (!c) return;
         if (Date.now() > c.until) { carryVolume = null; return; }
-        if (mediaKey() !== c.key) return;
-        const apply = () => {
-            if (carryVolume !== c || mediaKey() !== c.key) return;
-            carryVolume = null;
-            if (Math.abs(v.volume - c.volume) < 0.005 && v.muted === c.muted) return;
-            v.volume = c.volume; v.muted = c.muted;
-            note("kept your volume at " + Math.round(c.volume * 100) + "%" + (c.muted ? ", muted" : "") + " (a new player opened for the room's title)");
-        };
-        if (v.readyState >= 1) apply(); else v.addEventListener("loadedmetadata", apply, { once: true });
+        if (mediaKey() !== c.key || stremioLoaded() !== true) return;
+        carryVolume = null;
+        if (volumeNow && volumeNow.volume === c.volume && volumeNow.muted === c.muted) return;
+        // a new volume unmutes
+        if (!stremioCommand("volume", c.volume)) return;
+        if (c.muted) stremioCommand("muted", true);
+        if (volumeNow) note("kept your volume at " + c.volume + "%" + (c.muted ? ", muted" : "") + " (a new player opened for the room's title)");
     }
     // web player: position from the shown frame, which is more precise than currentTime
     const frames = new WeakMap();
@@ -282,7 +281,6 @@
             requestAnimationFrame(sample);
         }
         guardRate(v);
-        restoreVolume(v);
         v.addEventListener("play", () => holdPaused(v));
         v.addEventListener("playing", () => holdPaused(v));
         const kick = () => setTimeout(tick, 0);
@@ -645,7 +643,7 @@
     function restoreRate() {
         if (!nudged) return;
         const n = nudged; nudged = null;
-        try { setRate(n.v, n.base, true); } catch (e) { /* ignore */ }
+        try { setRate(n.v, n.base); } catch (e) { /* ignore */ }
     }
     function catchupOff() { if (catchupOn) { catchupOn = false; setPace(0); } catchupSince = 0; restoreRate(); }
     const gapReady = () => { const v = getVideo(); return v && S.rs && inRoom() && sameMedia() && !catchingUp() ? v : null; };

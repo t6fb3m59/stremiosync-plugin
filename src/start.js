@@ -2,10 +2,8 @@
     let load = null;
     // a load belongs to one opening of a title, which a reconnect's new visit keeps
     const loadOf = (vis) => (load && load.key === vis.key && load.opened === vis.openedAt ? load : null);
-    // fresh: decide now; otherwise reuse this load's decision
-    function startDecision(fresh) {
+    function startDecision() {
         const key = mediaKey(), now = Date.now(), vis = currentVisit();
-        if (!fresh && loadOf(vis)) return load;
         const rk = S.room && S.room.media && S.room.media.key;
         const controlled = !!(key && inRoom() && S.rs && rk && rk === key);
         // a new title in a waiting room starts paused; the room starts it once everyone has loaded
@@ -19,35 +17,18 @@
         return load;
     }
 
-    // web player: Stremio sets autoplay, then currentTime, before the stream is attached
+    // web player: another plugin's seeks, and the streaming library's own moves, are seen at the video (the start is
+    // Stremio's load command's)
     const MEDIA = window.HTMLMediaElement && HTMLMediaElement.prototype;
     const rawTime = MEDIA && Object.getOwnPropertyDescriptor(MEDIA, "currentTime");
-    const rawAutoplay = MEDIA && Object.getOwnPropertyDescriptor(MEDIA, "autoplay");
-    const startingIn = new WeakSet();
     // not currentSrc: it can still show the previous attempt after an unload
     const preload = (el) => el instanceof HTMLVideoElement && el.id !== "stremio-shell-bridge-video" && isPlayer() &&
         !el.getAttribute("src") && el.readyState === 0;
-    if (rawTime && rawTime.set && rawAutoplay && rawAutoplay.set) {
-        Object.defineProperty(MEDIA, "autoplay", {
-            configurable: true, enumerable: rawAutoplay.enumerable, get: rawAutoplay.get,
-            set(on) {
-                if (preload(this)) {
-                    const d = startDecision();
-                    startingIn.add(this);
-                    if (d.controlled) on = !d.paused;
-                    else if (d.holdStart) on = false;
-                }
-                rawAutoplay.set.call(this, on);
-            },
-        });
+    if (rawTime && rawTime.set) {
         Object.defineProperty(MEDIA, "currentTime", {
             configurable: true, enumerable: rawTime.enumerable, get: rawTime.get,
             set(t) {
-                if (startingIn.has(this)) { // unloading's "0" comes before autoplay
-                    startingIn.delete(this);
-                    const d = startDecision();
-                    if (d.controlled) { t = d.pos; startApplied(d); } else d.intended = Math.max(0, Number(t) || 0);
-                } else if (preload(this)) {
+                if (preload(this)) {
                     // no video attached: Stremio loading or unloading, never a seek
                 } else if (inPlayerFix) {
                     if (this === getVideo()) note("the player moved itself", fmt(rawTime.get.call(this)), "→", fmt(Number(t)), "to get past a stall: not a skip");

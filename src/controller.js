@@ -13,20 +13,41 @@
     // starts a new visit on the same video)
     const playerSays = new WeakMap();
     const openedNow = () => { currentVisit(); return opened; };
+    // in a room, Stremio hears the room's speed, never catch-up's: no speed note, and its menu and saved speed stay the room's.
+    // Its listeners come after the object is built, when we've caught it (an inner player forwards to the controller)
+    function tellRoomSpeed(obj) {
+        const on = obj.on;
+        obj.on = function (name, fn) {
+            if ((name === "propChanged" || name === "propValue") && typeof fn === "function") {
+                const heard = fn;
+                fn = function (prop, val) { return heard.call(this, prop, prop === "playbackSpeed" && roomPace() ? S.rs.rate || 1 : val); };
+            }
+            return on.call(this, name, fn);
+        };
+    }
+    // Stremio's player volume (0-100), as it reports it
+    let volumeNow = null;
     function listenTo(obj, fn) {
         if (playerSays.has(obj)) return;
         // a controller first seen now was mounted for this title; a reused one counts again from its next load
         const s = { opened: openedNow(), loaded: null, ended: null };
         playerSays.set(obj, s);
-        const prop = (name, val) => { if (name === "loaded") { s.loaded = val === true; if (!s.loaded) s.ended = null; } };
+        // an inner player forwards the same events to the controller: told once, by the controller
+        const prop = (name, val) => {
+            if (name === "loaded") { s.loaded = val === true; if (!s.loaded) s.ended = null; }
+            if (obj !== ctl) return;
+            if (name === "volume" && typeof val === "number" && isFinite(val)) volumeNow = { volume: val, muted: !!(volumeNow && volumeNow.muted) };
+            if (name === "muted" && typeof val === "boolean") volumeNow = { volume: volumeNow ? volumeNow.volume : 100, muted: val };
+        };
         try {
+            tellRoomSpeed(obj);
             obj.on("propValue", prop);
             obj.on("propChanged", prop);
-            obj.on("ended", () => { const v = getVideo(); s.ended = { pos: v ? posOf(v) : 0 }; note("Stremio's player says the title ended"); });
-            obj.on("error", (e) => note("Stremio's player couldn't play the stream" + (e && e.message ? ": " + e.message : "") + (e && e.critical ? " (it gave up)" : "")));
+            obj.on("ended", () => { const v = getVideo(); s.ended = { pos: v ? posOf(v) : 0 }; if (obj === ctl) note("Stremio's player says the title ended"); });
+            obj.on("error", (e) => { if (obj === ctl) note("Stremio's player couldn't play the stream" + (e && e.message ? ": " + e.message : "") + (e && e.critical ? " (it gave up)" : "")); });
         } catch (e) { log.error("couldn't listen to Stremio's player:", e); return; }
         // already loaded before we came: ask (nothing answers while there's no stream)
-        try { fn.call(obj, { type: "observeProp", propName: "loaded" }); } catch (e) { /* nothing loaded */ }
+        for (const name of ["loaded", "volume", "muted"]) try { fn.call(obj, { type: "observeProp", propName: name }); } catch (e) { /* nothing loaded */ }
     }
     // Stremio's word on the stream of this opening of the title: loaded or not (yet); null when its player can't be heard
     function stremioLoaded() {
@@ -120,6 +141,7 @@
             if (action.type === "command" && action.commandName === "load") {
                 const s = playerSays.get(self);
                 if (s) { s.opened = openedNow(); s.loaded = false; s.ended = null; }
+                volumeNow = null; // the new stream's player says its own
                 loadedAt = Date.now(); pending.pos = null; positionedSeq = null;
                 return pass(startCommand(action));
             }
@@ -190,8 +212,9 @@
     }
     // in a room, the load starts at the room's position and play state
     function startCommand(action) {
-        const d = startDecision(true);
+        const d = startDecision();
         const args = action.commandArgs || {};
+        startsPaused((d.controlled && d.paused) || d.holdStart);
         if (d.controlled) {
             note("Stremio loads the room's title → starting at " + fmt(d.pos) + (d.paused ? ", paused" : ", playing"));
             startApplied(d);
@@ -231,7 +254,8 @@
         try { ipc.postMessage(JSON.stringify({ type: 6, args: [action, payload] })); } catch (e) { /* ignore */ } finally { ourShellMessage = false; }
     }
     function wrapShellChannel() {
-        [[window.ipc, "postMessage"], [window.qt && window.qt.webChannelTransport, "send"]].forEach(([obj, name]) => {
+        // Stremio Enhanced's bridge offers three doors to mpv; Stremio Web 5.1 uses chrome.webview
+        [[window.ipc, "postMessage"], [window.qt && window.qt.webChannelTransport, "send"], [window.chrome && window.chrome.webview, "postMessage"]].forEach(([obj, name]) => {
             if (!obj || typeof obj[name] !== "function" || obj[name].__stremiosync) return;
             const orig = obj[name];
             const wrapped = function (data) {

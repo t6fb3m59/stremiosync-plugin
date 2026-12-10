@@ -6,6 +6,7 @@
     const rateGuarded = new WeakSet();
     const realRate = (v) => (rateGuarded.has(v) ? rateDesc.get.call(v) : v.playbackRate) || 1;
     const roomPace = () => inRoom() && !!S.rs && sameMedia();
+    // another plugin setting the web player's speed: through the room's rules, like a speed you picked
     function guardRate(v) {
         if (rateGuarded.has(v) || v.id === BRIDGE || !(v instanceof HTMLMediaElement) || !rateDesc || !rateDesc.set) return;
         // only the browser's own <video>, not the mpv stand-in
@@ -15,7 +16,7 @@
         try {
             Object.defineProperty(v, "playbackRate", {
                 configurable: true,
-                get() { return roomPace() ? S.rs.rate || 1 : rateDesc.get.call(v); },
+                get() { return rateDesc.get.call(v); },
                 set(x) {
                     if (ourRateWrite || inStremioCommand || ourCommand) { rateDesc.set.call(v, x); return; }
                     const r = userRate(x, v);
@@ -44,12 +45,8 @@
         if (speedStyle.textContent !== css) { speedStyle.textContent = css; if (hide) note("speed button hidden: only the host sets the speed"); }
         if (!speedStyle.isConnected) (document.head || document.documentElement).appendChild(speedStyle);
     }
-    // keep catch-up's speed changes from Stremio, so it doesn't announce them
-    let rateNudgeAt = 0;
-    window.addEventListener("ratechange", (e) => {
-        if (rateGuarded.has(e.target) && Date.now() - rateNudgeAt < 1000) e.stopImmediatePropagation();
-    }, true);
-    let rateQueue = [];
+    // the last speed we set, which the player may not have taken yet
+    let askedRate = null;
     const same = (a, b) => Math.abs(a - b) < 0.001;
     // the speed your player should get for a speed you picked (null: leave it)
     function userRate(x, v) {
@@ -71,36 +68,15 @@
         return keep;
     }
 
-    // hide Stremio's "playback speed" toasts for our own catch-up changes
-    const ourRates = [];
-    function setRate(v, r, quiet) {
+    function setRate(v, r) {
         appliedRate = r;
-        const pend = rateQueue.length ? rateQueue[rateQueue.length - 1].r : null;
-        if (pend !== null ? same(pend, r) : same(realRate(v), r)) return;
-        if (!rateGuarded.has(v)) rateQueue.push({ r, from: pend !== null ? pend : realRate(v), at: Date.now() });
-        rateNudgeAt = quiet || Math.abs(r - ((S.rs && S.rs.rate) || 1)) > 0.001 ? Date.now() : 0;
-        const num = String(Math.round(r * 1000) / 1000).replace(".", "[.,]");
-        ourRates.push({ at: Date.now(), re: new RegExp("(^|[^\\d.,])" + num + "(?:[.,]?0*)(?![\\d.,])") });
-        if (ourRates.length > 8) ourRates.shift();
+        // mpv takes a moment to report a new speed: don't ask again meanwhile (once reported, it's the player's speed again)
+        if (askedRate !== null && same(realRate(v), askedRate)) askedRate = null;
+        if (askedRate !== null && !rateGuarded.has(v) ? same(askedRate, r) : same(realRate(v), r)) return;
+        if (!rateGuarded.has(v)) askedRate = r;
         ourRateWrite = true;
         try { v.playbackRate = r; } finally { ourRateWrite = false; }
     }
-    const SPEED_WORDS = /\b(speed|rate)\b|vitez|[x×](?!\w)/i;
-    new MutationObserver((muts) => {
-        const now = Date.now();
-        const recent = ourRates.filter(o => now - o.at < 1500);
-        if (!recent.length) return;
-        // only Stremio's toasts: its speed menu says "1x" too
-        const TOAST = '[class*="toast-item-container-"]';
-        for (const m of muts) for (const n of m.addedNodes) {
-            if (n.nodeType !== 1) continue;
-            const up = n.closest(TOAST);
-            for (const t of up ? [up] : n.querySelectorAll(TOAST)) {
-                const text = (t.textContent || "").trim();
-                if (text && text.length < 120 && SPEED_WORDS.test(text) && recent.some(o => o.re.test(text))) t.style.setProperty("display", "none", "important");
-            }
-        }
-    }).observe(document.documentElement, { childList: true, subtree: true });
 
     // your play, pause or seek: sent to the room and applied here
     function localAction(type, v, opts) {
@@ -256,8 +232,8 @@
             }
         }
         if (v) last = unloaded ? null : { time: v.currentTime || 0, paused: !!v.paused, wall: now };
-        if (v && carryVolume) restoreVolume(v);
-        if (v && !unloaded) noteVolume(v);
+        if (carryVolume) restoreVolume();
+        if (v && !unloaded) noteVolume();
 
         const inPlace = inPlaceFor(v, rt);
         if (inPlace && S.rs && S.rs.hold && rdySent !== S.rs.seq) { rdySent = S.rs.seq; lastStatus = 0; note("loaded at", fmt(S.rs.pos), "→ told the room"); }
