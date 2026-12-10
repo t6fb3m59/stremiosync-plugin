@@ -209,7 +209,7 @@
                 if (S.room) S.room.media = media;
                 last = null;
             }
-        } else if (v && key && sentKey !== key && (v.duration > 0 || now > vis.since + 1500) && (notice === false || (notice === null && now > vis.since + 5000))) {
+        } else if (v && key && sentKey !== key && (stremioLoaded() !== null ? stremioLoaded() : v.duration > 0 || now > vis.since + 1500) && (notice === false || (notice === null && now > vis.since + 5000))) {
             sentKey = key; titleSent = mediaTitle();
             send({ t: "media", key, title: titleSent, pos: v.currentTime || 0, paused: !!v.paused, at: rt });
         } else if (!key && sentKey !== "") {

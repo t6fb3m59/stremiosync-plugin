@@ -9,9 +9,35 @@
     // from here, falling behind is caught up rather than seeked; a paused load is checked like any paused player
     // (mpv starts at whole seconds)
     const startApplied = (d) => { if (d && d.controlled && !d.paused && S.rs && clockTrusted()) positionedSeq = S.rs.seq; };
+    // what Stremio's player says of its stream, per controller, and the opening of the title that's about (a new room
+    // starts a new visit on the same video)
+    const playerSays = new WeakMap();
+    const openedNow = () => { currentVisit(); return opened; };
+    function listenTo(obj, fn) {
+        if (playerSays.has(obj)) return;
+        // a controller first seen now was mounted for this title; a reused one counts again from its next load
+        const s = { opened: openedNow(), loaded: null };
+        playerSays.set(obj, s);
+        const prop = (name, val) => { if (name === "loaded") s.loaded = val === true; };
+        try {
+            obj.on("propValue", prop);
+            obj.on("propChanged", prop);
+        } catch (e) { log.error("couldn't listen to Stremio's player:", e); return; }
+        // already loaded before we came: ask (nothing answers while there's no stream)
+        try { fn.call(obj, { type: "observeProp", propName: "loaded" }); } catch (e) { /* nothing loaded */ }
+    }
+    // Stremio's word on the stream of this opening of the title: loaded or not (yet); null when its player can't be heard
+    function stremioLoaded() {
+        if (!isPlayer()) return null;
+        const o = openedNow(), s = ctl && playerSays.get(ctl);
+        if (s && s.opened === o) return s.loaded === true;
+        // no controller after a while: it isn't coming
+        return !ctl && Date.now() - o.at > 3000 ? null : false;
+    }
     function adoptController(obj, fn) {
         // the next episode reuses the controller, already wrapped: keep its wrapper
-        if (fn && fn.__stremiosyncOrig) { ctl = obj; ctlDispatch = fn.__stremiosyncOrig; return; }
+        if (fn && fn.__stremiosyncOrig) { ctl = obj; ctlDispatch = fn.__stremiosyncOrig; listenTo(obj, ctlDispatch); return; }
+        listenTo(obj, fn);
         ctl = obj; ctlDispatch = fn;
         const wrapped = function (action, options) { return gateCommand(this, action, options, fn); };
         wrapped.__stremiosyncOrig = fn;
@@ -83,7 +109,12 @@
         if (ourCommand || inStremioCommand || !action || typeof action !== "object") return pass(action);
         try {
             // a load replaces any seek still on its way, and where it put the player
-            if (action.type === "command" && action.commandName === "load") { loadedAt = Date.now(); pending.pos = null; positionedSeq = null; return pass(startCommand(action)); }
+            if (action.type === "command" && action.commandName === "load") {
+                const s = playerSays.get(self);
+                if (s) { s.opened = openedNow(); s.loaded = false; }
+                loadedAt = Date.now(); pending.pos = null; positionedSeq = null;
+                return pass(startCommand(action));
+            }
             if (action.type !== "setProp") return pass(action);
             const name = action.propName, val = action.propValue;
             if (name === "playbackSpeed") {

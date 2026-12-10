@@ -16,10 +16,11 @@
     const BRIDGE = "stremio-shell-bridge-video";
     // the bridge always says it's loaded: mpv's own reports on the shell channel say whether it is
     const mpvSays = (v) => v.id === BRIDGE && !!mpvShell && mpvShell.active;
-    const readyOf = (v) => !v ? 0 : mpvSays(v) ? mpvShell.readyState : typeof v.readyState === "number" ? v.readyState : 4;
+    // not loaded while Stremio's player says this title's stream isn't: what the player had before doesn't count
+    const readyOf = (v) => !v || stremioLoaded() === false ? 0 : mpvSays(v) ? mpvShell.readyState : typeof v.readyState === "number" ? v.readyState : 4;
     const seekingOf = (v) => !!v && (!!v.seeking || (mpvSays(v) && mpvShell.seeking));
-    const betweenStreams = (v) => !!v && typeof HTMLMediaElement !== "undefined" && v instanceof HTMLMediaElement &&
-        v.id !== BRIDGE && (!v.currentSrc || v.readyState === 0);
+    const betweenStreams = (v) => !!v && (stremioLoaded() === false || (typeof HTMLMediaElement !== "undefined" && v instanceof HTMLMediaElement &&
+        v.id !== BRIDGE && (!v.currentSrc || v.readyState === 0)));
     // Stremio Enhanced's bridge says ended for any end of a file: only mpv's "eof" is the end of the title
     const atEnd = (v) => !!v && ((v.ended === true && !(v.id === BRIDGE && mpvShell && mpvShell.endReason !== "eof")) ||
         (v.paused && v.duration > 0 && isFinite(v.duration) && (v.currentTime || 0) >= v.duration - 0.5));
