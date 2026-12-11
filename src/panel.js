@@ -175,11 +175,10 @@
         const invite = makeInvite(sess, code), link = INVITE_PAGE + invite;
         // one line per room, so the text holds still between renders
         const msg = inviteMessage(sess);
-        // the fun line goes on a line of its own; plain text gets a Markdown link, which most chat apps show as the code
-        const text = [msg.text, `[${invite}](${link})`].filter(Boolean).join(" ") + (msg.line ? "\n" + msg.line : "");
-        const html = [msg.text && esc(msg.text), `<a href="${esc(link)}">${esc(invite)}</a>`].filter(Boolean).join(" ") + (msg.line ? "<br>" + esc(msg.line) : "");
+        // a bare link, so chat apps show the page's preview card; the code for when the link doesn't open Stremio
+        const text = [msg.text, link].filter(Boolean).join(" ") + "\nOr paste this code in StremioSync: " + invite + (msg.line ? "\n" + msg.line : "");
         setHTML(root.getElementById("share"), `<div class="card invite">
-            <div class="invite-acts"><button class="btn" data-copy="${esc(text)}" data-html="${esc(html)}">${copyLabel(text, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
+            <div class="invite-acts"><button class="btn" data-copy="${esc(text)}">${copyLabel(text, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
             <div class="code-line"><span>Room code</span>${settings.hideCode ? `<span class="code hid" role="img" aria-label="Room code hidden" title="Hidden. Copy invite still works."><span aria-hidden="true">${decoyCode()}</span></span>` : `<span class="code">${esc(Nostr.showCode(code))}</span>`}</div></div>`);
 
         const mode = (S.room && S.room.mode) || "shared";
@@ -256,7 +255,7 @@
         if (!t) return;
         const val = (id) => { const el = root.getElementById(id); return el ? el.value.trim() : ""; };
         if (t.dataset.tab) { settings.tab = t.dataset.tab; save(); lastView = ""; render(); return; }
-        if (t.dataset.copy) { copy(t.dataset.copy, t.dataset.html); return; }
+        if (t.dataset.copy) { copy(t.dataset.copy); return; }
         if (t.dataset.mode) {
             if (isHost()) { send({ t: "mode", mode: t.dataset.mode }); settings.createMode = t.dataset.mode; save(); }
             return;

@@ -210,15 +210,10 @@
     let decoy = "";
     const decoyCode = () => decoy || (decoy = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[b % 31]).join("").replace(/(.{4})(?=.)/g, "$1-"));
     const copyLabel = (text, label) => copied.text === text && Date.now() < copied.until ? "Copied" : label;
-    // with html, apps that take rich paste get that, others the plain text
-    function copy(text, html) {
+    function copy(text) {
         const done = () => { copied = { text, until: Date.now() + 1500 }; render(); setTimeout(render, 1600); };
-        const plain = () => navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
         if (!navigator.clipboard || !navigator.clipboard.writeText) fallbackCopy(text, done);
-        else if (html && navigator.clipboard.write && window.ClipboardItem) {
-            const item = new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) });
-            navigator.clipboard.write([item]).then(done, plain);
-        } else plain();
+        else navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
     }
     function fallbackCopy(text, done) {
         const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();

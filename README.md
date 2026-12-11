@@ -3,11 +3,9 @@
 [![CI](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml)
 [![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
-Watch Stremio together. StremioSync is a [Stremio Enhanced](https://github.com/REVENGE977/stremio-enhanced) plugin: create a room, send the invite, and play, pause and seek stay in sync for everyone.
+Watch Stremio together. StremioSync is a [Stremio Enhanced](https://github.com/REVENGE977/stremio-enhanced) plugin for watch parties with friends: create a room, send the invite, and play, pause and seek stay in sync for everyone.
 
 No accounts and nothing to host: by default the host's Stremio runs the room, and everyone talks to it through public [Nostr](https://nostr.com) relays, end-to-end encrypted. If you'd rather not depend on public relays, run the small self-hosted [StremioSync server](https://github.com/t6fb3m59/stremiosync-server) instead.
-
-> **Early days:** StremioSync is new and still has bugs. If something goes wrong, please [open an issue](https://github.com/t6fb3m59/stremiosync-plugin/issues); pull requests are very welcome too.
 
 <p align="center">
   <img src="docs/screenshot-join.png" width="49%" alt="The Watch together menu in Stremio's top bar, creating a room">
@@ -18,14 +16,14 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 
 ## Features
 
-- **No setup:** rooms run through public Nostr relays (or your own), encrypted with the room code. If the host leaves, the room moves to someone else, or waits for them if it remembers its host.
-- **Tight sync:** NTP-style clock alignment, and plays and speed changes scheduled so everyone's player changes at the same moment, put everyone within milliseconds of each other. Pauses and plays also close small gaps (up to 0.5 s each), by stopping or starting a moment later or earlier, never by skipping. Up to 1 s behind the room (configurable) your player is otherwise never touched; further behind, it's caught up with a little extra speed. Ahead of the room it's eased back with a little less speed, and far off by a single seek.
+- **No accounts, nothing to host:** rooms run through public Nostr relays (or your own), end-to-end encrypted with the room code. If the host leaves, the room moves to someone else, or waits for them if it remembers its host.
+- **Safe with debrid:** your debrid keys and stream links never leave your Stremio. Rooms only learn which title and episode is playing, and everyone plays through their own account.
+- **Everyone follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the room's file from their own sources (by torrent, across debrid services and add-ons).
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
-- **Follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the host's file from their own sources (by torrent, across debrid services and add-ons).
-- **Safe with debrid:** rooms only ever learn which title and episode is playing, never stream links or add-on addresses (which contain debrid API keys). Everyone plays through their own account.
 - **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone, only the host or nobody to load, remember the host, a maximum time difference, and how far behind or ahead a player may be before its speed brings it back.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.
 - **Resilient:** automatic reconnects, rooms that survive short outages, and relays that limit how often you send are worked around rather than dropped.
+- **Tight sync:** everyone's player starts and stops at the same moment, within milliseconds of each other, and small gaps close with a little speed, never by skipping. [How it works](docs/how-it-works.md) has the details.
 
 ## Installation
 
@@ -37,7 +35,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 
 1. Click **Watch together** (in Stremio's top bar or the player's controls) and enter your name.
 2. **Create → Create room**, then **Copy invite**, and paste it into a chat. The invite says where the room is, so it works whatever your friends have set up.
-3. Friends click the invite (it links to a page that opens Stremio) and are in. Or they copy the invite into **Join**.
+3. Friends click the link in it (a page that opens Stremio) and are in. Or they paste the code from it in StremioSync, under **Join**.
 4. Open any title. Everyone follows, and playback stays in sync.
 
 The link opens a small page on GitHub Pages that hands the invite to Stremio. The invite sits after `#` in the link, and browsers never send that part anywhere: **the invite never leaves your device**, and GitHub only sees that someone opened the page.
@@ -92,7 +90,7 @@ The source is in `src/`, one file per part, and `assets/` (logos, invite lines).
 
 ## Contributing
 
-Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first.
+StremioSync is new and still has bugs. If something goes wrong, please [open an issue](https://github.com/t6fb3m59/stremiosync-plugin/issues); pull requests are very welcome too. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 
 ## Credits
 
