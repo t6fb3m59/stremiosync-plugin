@@ -3,6 +3,8 @@
 [![CI](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml)
 [![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
+**Home page:** [t6fb3m59.github.io/stremiosync](https://t6fb3m59.github.io/stremiosync/)
+
 Watch Stremio together. StremioSync is a [Stremio Enhanced](https://github.com/REVENGE977/stremio-enhanced) plugin for watch parties with friends: create a room, send the invite, and play, pause and seek stay in sync for everyone.
 
 No accounts and nothing to host: by default the host's Stremio runs the room, and everyone talks to it through public [Nostr](https://nostr.com) relays, end-to-end encrypted. If you'd rather not depend on public relays, run the small self-hosted [StremioSync server](https://github.com/t6fb3m59/stremiosync-server) instead.
