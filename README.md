@@ -29,7 +29,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 
 1. Install [Stremio Enhanced](https://github.com/REVENGE977/stremio-enhanced/releases) and Stremio Service.
 2. Download `StremioSync.plugin.js` from the [latest release](https://github.com/t6fb3m59/stremiosync-plugin/releases/latest).
-3. In Stremio Enhanced's Settings, click **Open plugins folder**, drop the file in, restart Stremio, and switch the plugin on under Settings → Plugins.
+3. In Stremio Enhanced's Settings, click **Open plugins folder**, drop the file in, switch the plugin on under Settings → Plugins, then restart Stremio.
 
 ## Usage
 
