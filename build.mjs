@@ -60,7 +60,7 @@ export function build(version = "0.0.0") {
     // the libraries src/imports.js names are bundled in, with their license notices at the end
     const out = buildSync({
         stdin: { contents: read("src/imports.js") + joined(), resolveDir: ROOT, sourcefile: "plugin.js" },
-        bundle: true, format: "iife", platform: "browser", target: "chrome120", minify: true,
+        bundle: true, format: "iife", platform: "browser", target: "chrome120", minify: false,
         legalComments: "eof", charset: "utf8", write: false, logLevel: "silent",
     }).outputFiles[0].text;
     // Stremio Enhanced reads the header, so it stays as written

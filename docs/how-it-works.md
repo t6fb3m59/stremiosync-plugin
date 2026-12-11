@@ -9,7 +9,7 @@
 | [`stremiosync-server`](https://github.com/t6fb3m59/stremiosync-server), optional: the lightweight alternative to Nostr, not end-to-end encrypted | An Alpine container: Docker Compose on a NAS, or the Helm chart on Kubernetes | Rooms by code; one authoritative play state per room; members and permissions |
 | Your TLS front (reverse proxy, tunnel, Ingress, …) | In front of the server | A certificate the browser trusts; turns the plugin's `wss://` into plain HTTP for the server |
 
-The server is a small Rust program (tokio + axum) that builds to one static binary. The plugin is one JS file, joined and minified from `src/` by `node build.mjs` (esbuild), with the libraries it uses bundled in.
+The server is a small Rust program (tokio + axum) that builds to one static binary. The plugin is one readable JS file, joined from `src/` by `node build.mjs` (esbuild), with the libraries it uses bundled in.
 
 ## Why `wss://` with a real certificate
 
