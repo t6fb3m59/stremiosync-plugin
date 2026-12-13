@@ -125,9 +125,12 @@
     function mediaKey() {
         if (!isPlayer()) return "";
         const parts = location.hash.split("?")[0].split("/");
-        if (parts.length >= 7 && parts[5] && parts[6]) return parts.slice(5, 8).filter(Boolean).join("/");
+        const key = parts.length >= 7 && parts[5] && parts[6] ? parts.slice(5, 8).filter(Boolean).join("/") : "";
+        if (titleKey(key)) return key;
         return parts[2] ? "stream:" + fingerprint(parts[2]) : "";
     }
+    // a title as Stremio's routes have it (each part percent-encoded), so it can only ever open a title page
+    const titleKey = (k) => typeof k === "string" && /^[^/?#\\]+(\/[^/?#\\]+){1,2}$/.test(k) && !k.split("/").some((p) => p === "." || p === "..");
     function fingerprint(str) { // FNV-1a: can't be turned back into the stream
         let h = 0x811c9dc5;
         for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
@@ -135,7 +138,7 @@
     }
     // the title's page, where your own add-ons list sources
     function titlePage(key) {
-        if (!key || key.startsWith("stream:")) return null;
+        if (!titleKey(key)) return null;
         return "#/detail/" + key;
     }
     const onTitlePage = (key) => {
