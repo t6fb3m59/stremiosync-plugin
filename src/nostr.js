@@ -26,9 +26,13 @@
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
             memberRate: 20, // messages a second a member may send in a room with limits against floods, 3 s worth at once
+            strangerRate: 30, // signature checks a second for keys the room doesn't know (and as many for answers to us)
             maxAge: 300, // seconds: older events are dropped as replays; clocks can be this far apart
         };
         const enc = new TextEncoder();
+        // a token bucket: `burst` at once, then one every `every` ms
+        const refill = (b, burst, every, now) => { b.left = Math.min(burst, b.left + (now - b.at) / every); b.at = now; return b.left >= 1; };
+        const allow = (b, burst, every, now) => { if (!refill(b, burst, every, now)) return false; b.left--; return true; };
 
         const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
         const unhex = (s) => Uint8Array.from(String(s).match(/../g) || [], (x) => parseInt(x, 16));
@@ -407,8 +411,25 @@
             }
 
             // against floods: newcomers 10 at once then 6 a minute, and a member's messages (never ours: they don't travel)
-            const allow = (b, burst, every, now) => { b.left = Math.min(burst, b.left + (now - b.at) / every); b.at = now; if (b.left < 1) return false; b.left--; return true; };
             const joins = { left: 10, at: 0 };
+            // answers to what we refuse: a few at once, then one a second per key
+            const scolds = new Map();
+            function scold(pub, now) {
+                if (!R.guard) return true;
+                let b = scolds.get(pub);
+                if (!b) {
+                    if (scolds.size >= 256) for (const [k, v] of scolds) if (now - v.at > 5000) scolds.delete(k);
+                    b = { left: 5, at: now }; scolds.set(pub, b);
+                }
+                return allow(b, 5, 1000, now);
+            }
+            // a member's refused press: answered now, or its latest once they may be answered again
+            function deny(pub, mem, msg, ref, revert, now) {
+                if (!scold(pub, now)) { mem.owed = { msg, ref, revert: revert || !!(mem.owed && mem.owed.revert) }; return; }
+                mem.owed = null;
+                emit(pub, { t: "denied", msg, ref });
+                if (revert) emit(pub, stateMsg("revert", "", now));
+            }
             function handle(pub, m, now) {
                 if (!m || typeof m.t !== "string") return;
                 let mem = R.members.get(pub);
@@ -417,9 +438,9 @@
                     if (!allow(mem.rate, 3 * T.memberRate, 1000 / T.memberRate, now)) return;
                 }
                 if (m.t === "hello") {
-                    if (m.v !== PROTO_V) { emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
-                    if (!mem && R.members.size >= Math.min(R.size, MAX_MEMBERS)) { emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
-                    if (!mem && R.guard && pub !== self && !allow(joins, 10, 10000, now)) { emit(pub, { t: "error", code: "busy", msg: "Many people joined this room just now: try again in a minute" }); return; }
+                    if (m.v !== PROTO_V) { if (scold(pub, now)) emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
+                    if (!mem && R.members.size >= Math.min(R.size, MAX_MEMBERS)) { if (scold(pub, now)) emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
+                    if (!mem && R.guard && pub !== self && !allow(joins, 10, 10000, now)) { if (scold(pub, now)) emit(pub, { t: "error", code: "busy", msg: "Many people joined this room just now: try again in a minute" }); return; }
                     mem = { id: pub, name: cleanName(m.name), n: typeof m.n === "string" ? m.n.slice(0, 32) : "", order: mem ? mem.order : ++order, lastPress: mem ? mem.lastPress : "", lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
                         avatar: (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined };
                     R.members.set(pub, mem);
@@ -429,7 +450,7 @@
                     emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }, mem.lastPress ? { ref: mem.lastPress } : {}));
                     return;
                 }
-                if (!mem) { if (m.t !== "bye") emit(pub, { t: "rejoin" }); return; }
+                if (!mem) { if (m.t !== "bye" && scold(pub, now)) emit(pub, { t: "rejoin" }); return; }
                 mem.lastSeen = now;
                 let at = finite(m.at) ? Math.floor(m.at) : 0;
                 if (at <= 0 || at > now || now - at > 10000) at = now;
@@ -441,7 +462,7 @@
                 switch (m.t) {
                     case "ping": clockCheck(pub, m.c, now); break;
                     case "play": case "pause": case "seek":
-                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host controls playback", ref: m.ref }); emit(pub, stateMsg("revert", "", now)); return; }
+                        if (!isHost && R.mode !== "shared") { deny(pub, mem, "Only the host controls playback", m.ref, true, now); return; }
                     { // a hold: a skip moves it, a play starts now, a pause ends it
                         const old = R.state, prev = R.hold, held = !!prev;
                         // a play before a pause has come: it never happens
@@ -472,8 +493,8 @@
                         break;
                     }
                     case "rate":
-                        if (!isHost && R.mode !== "shared") { emit(pub, { t: "denied", msg: "Only the host sets the speed", ref: m.ref }); emit(pub, stateMsg("revert", "", now)); return; }
-                        if (!validRate(m.rate)) { emit(pub, { t: "denied", msg: "That speed isn't possible", ref: m.ref }); break; }
+                        if (!isHost && R.mode !== "shared") { deny(pub, mem, "Only the host sets the speed", m.ref, true, now); return; }
+                        if (!validRate(m.rate)) { deny(pub, mem, "That speed isn't possible", m.ref, false, now); break; }
                     { // playing, scheduled like a start so everyone changes together (a start still to come starts at it)
                         const old = R.state;
                         if (!old.paused && !(now < old.at && !finite(old.prev))) {
@@ -558,7 +579,8 @@
                 for (const [pub, m] of R.members) {
                     if (pub === self) continue;
                     if (m.watching && now - m.lastSeen > T.away) { m.watching = false; dropout(pub, m.name, m.lastSeen, now, m.dur); } // crashed, frozen or offline
-                    if (now - m.lastSeen > T.memberSilent) { R.members.delete(pub); clk.delete(pub); dirty = true; }
+                    if (now - m.lastSeen > T.memberSilent) { R.members.delete(pub); clk.delete(pub); dirty = true; continue; }
+                    if (m.owed) deny(pub, m, m.owed.msg, m.owed.ref, m.owed.revert, now);
                 }
                 checkHold(now);
                 // heartbeat: state and view versions, view changes, clock answers
@@ -746,6 +768,8 @@
                 askedAt = now;
                 sayHello();
             }
+            const strangers = { left: T.strangerRate, at: 0 }, toUs = { left: T.strangerRate, at: 0 }, rates = new Map();
+            const hostKey = (pub) => pub === hubPub || marks.has(pub) || !!(line && (line.f === pub || line.links.some((l) => l.k === pub)));
             async function onEvent(ev, via) {
                 if (closed || !keys || !ev || ev.pubkey === keys.kp.pub || seen.has(ev.id)) return;
                 if (ev.kind !== KIND) return;
@@ -753,8 +777,19 @@
                 let p;
                 try { p = unseal(keys.key, ev.content); } catch (e) { return; }
                 if (!p || typeof p !== "object" || !p.m) return;
+                // against floods from someone with the code, unless the room turned its limits off: a host is always checked,
+                // a member up to 3 s worth at once, and keys the room doesn't know share a few checks a second (answers to us have their own)
+                const pub = ev.pubkey, now = Clock.mono(), free = hostKey(pub) || (h.guarded && !h.guarded());
+                let rate = null;
+                if (!free && h.members().includes(pub)) {
+                    rate = rates.get(pub) || { left: 3 * T.memberRate, at: now };
+                    rates.set(pub, rate);
+                    if (!refill(rate, 3 * T.memberRate, 1000 / T.memberRate, now)) return;
+                } else if (!free && !allow(p.to === keys.kp.pub ? toUs : strangers, T.strangerRate, 1000 / T.strangerRate, now)) return;
                 // a relay could pass on anything: only events their key signed, so no one passes for someone else
                 if (!verifyEvent(ev)) return;
+                // counted once signed, so nobody can use up someone else's share
+                if (rate) rate.left--;
                 // remembered only once it opens and is signed, so outsiders can't crowd out what we've seen
                 seen.set(ev.id, ev.created_at);
                 firstBy[via] = (firstBy[via] || 0) + 1;
@@ -801,6 +836,7 @@
                 // past the age limit an event is dropped anyway
                 const oldest = Math.floor(Date.now() / 1000) - T.maxAge - 1;
                 for (const [id, c] of seen) if (c < oldest) seen.delete(id);
+                if (rates.size > MAX_MEMBERS) { const in_ = new Set(h.members()); for (const k of rates.keys()) if (!in_.has(k)) rates.delete(k); }
                 if (hub) {
                     const next = hub.line();
                     // nobody has heard us for a while, so whoever is next in line takes over
@@ -1056,6 +1092,7 @@
                 remembersHost: () => !!(S.room && S.room.rememberHost),
                 snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: S.room && S.room.wait, maxDiff: S.room && S.room.maxDiff, catchupAt: S.room && S.room.catchupAt, aheadAt: S.room && S.room.aheadAt, rememberHost: !!(S.room && S.room.rememberHost), size: S.room && S.room.size, guard: !(S.room && S.room.guard === false), media: S.room && S.room.media, rs: S.rs }),
                 members: () => ((S.room && S.room.members) || []).map((m) => m.id),
+                guarded: () => !(S.room && S.room.guard === false),
             }, { seed: settings.nostrSeed });
             return;
         }
