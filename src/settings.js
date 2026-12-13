@@ -16,6 +16,7 @@
         pauseWhen: "anyone", // "anyone", "host" or "off"
         waitFor: "off", // "everyone", "host" or "off"
         rememberHost: false,
+        roomSize: "max", floodGuard: true,
         maxDiff: "0", // seconds; "0" = off
         showGap: "always", // "always", "catchup" or "never"
         catchupAt: "0.75", // seconds

@@ -6,13 +6,16 @@
         const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes
         const CODE_LEN = 16; // ~79 bits
         const MAX_MEMBERS = 24;
-        const PROTO_V = 4;
+        const PROTO_V = 5;
+        const LINK_KIND = 20691; // signed links in a room's line of hosts, never published
+        const MAX_LINE = 128; // host changes a room can go through: a welcome carries the whole line
         const T = { // ms
             tick: 500, hello: 3000, join: 10000, relays: 10000,
             hostSilent: 6000, // host silence before the next in line takes over
             hostGone: 300000, // a room that remembers its host drops its title after this long without them
             electStep: 2000,
             resume: 4000,
+            lineEvery: 20000, // the host's line goes out again this often, for anyone who missed it
             memberSilent: 12000,
             relayPause: 2000, // doubles up to a minute
             resendFor: 20000,
@@ -22,6 +25,7 @@
             holdMax: 30000, skipHold: 500, // skipHold: in a room that doesn't wait, a play starts this long after whoever pressed has loaded
             holdPickMax: 300000, // while someone is still picking a source
             away: 6000,
+            memberRate: 20, // messages a second a member may send in a room with limits against floods, 3 s worth at once
             maxAge: 300, // seconds: older events are dropped as replays; clocks can be this far apart
         };
         const enc = new TextEncoder();
@@ -45,6 +49,51 @@
         // NIP-44 v2 (nostr-tools), with the room's key as the conversation key
         const seal = (key, obj) => nip44.encrypt(JSON.stringify(obj), key);
         const unseal = (key, s) => JSON.parse(nip44.decrypt(String(s), key));
+
+        // A room's code is a hash of its founder's key, so the code tells who started the room. The founder names
+        // the first host, and every host after names the next (a link), so having the code doesn't make you host.
+        const HEX64 = /^[0-9a-f]{64}$/;
+        async function codeOf(founder) {
+            const h = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode("stremiosync/nostr/v5/founder|" + founder)));
+            let n = 0n;
+            for (const b of h.slice(0, 16)) n = (n << 8n) | BigInt(b);
+            let out = "";
+            for (let i = 0; i < CODE_LEN; i++) { out += ALPHABET[Number(n % 31n)]; n /= 31n; }
+            return out;
+        }
+        // signed by the host at place n - 1 (the founder for 1): k hosts at place n. "to": handed over;
+        // "line": k may take over once that host goes quiet, ahead of a higher rank or an older set
+        function signLink(kp, f) {
+            const ev = finalizeEvent({ created_at: Math.floor(Date.now() / 1000), kind: LINK_KIND, tags: [], content: JSON.stringify(f) }, kp.sk);
+            return readLink(kp.pub, [ev.created_at, ev.content, ev.sig], f.r);
+        }
+        function readLink(by, c, topic) {
+            if (!Array.isArray(c) || c.length !== 3 || !Number.isSafeInteger(c[0]) || typeof c[1] !== "string" || c[1].length > 300 || typeof c[2] !== "string") return null;
+            const ev = { kind: LINK_KIND, created_at: c[0], tags: [], content: c[1], pubkey: by, sig: c[2] };
+            ev.id = getEventHash(ev);
+            if (!verifyEvent(ev)) return null;
+            let f;
+            try { f = JSON.parse(c[1]); } catch (e) { return null; }
+            if (!f || f.r !== topic || !Number.isSafeInteger(f.n) || f.n < 1 || f.n > MAX_LINE || !HEX64.test(f.k)) return null;
+            if (f.t === "line" ? !(Number.isSafeInteger(f.set) && f.set >= 0 && Number.isSafeInteger(f.rank) && f.rank >= 0 && f.rank < MAX_MEMBERS) : f.t !== "to") return null;
+            return { t: f.t, n: f.n, k: f.k, set: f.set, rank: f.rank, by, c };
+        }
+        // a room's whole line, checked from its code: { f: founder, links }, the host last
+        async function readLine(x, code, topic) {
+            if (!x || typeof x !== "object" || !HEX64.test(x.f) || !Array.isArray(x.links) || !x.links.length || x.links.length > MAX_LINE) return null;
+            if (await codeOf(x.f) !== code) return null;
+            const links = [];
+            let by = x.f;
+            for (const c of x.links) {
+                const l = readLink(by, c, topic);
+                if (!l || l.n !== links.length + 1 || (l.n === 1 && l.t !== "to")) return null;
+                links.push(l);
+                by = l.k;
+            }
+            return { f: x.f, links };
+        }
+        const lineOut = (ln) => ({ f: ln.f, links: ln.links.map((l) => l.c) });
+        const headOf = (ln) => ln.links[ln.links.length - 1].k;
 
         function newCode() {
             const out = [];
@@ -170,7 +219,7 @@
         }
 
         // --- the room, when this plugin hosts it (same rules as the server's src/hub/)
-        function makeHub(code, self, snap, out) {
+        function makeHub(code, self, snap, out, canHandOff) {
             const finite = (x) => typeof x === "number" && isFinite(x);
             const clampStr = (s, n) => String(s == null ? "" : s).slice(0, n);
             const clampPos = (p) => finite(p) ? Math.min(Math.max(p, 0), 1e6) : 0;
@@ -178,6 +227,8 @@
             const cleanDiff = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 0;
             const cleanCatchup = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 0.75;
             const cleanAhead = (d) => finite(d) && d > 0 ? Math.min(d, 300) : 0.25;
+            // the host's choice as given (a server may take more); this room stops at MAX_MEMBERS
+            const cleanSize = (n) => Number.isInteger(n) && n >= 2 && n <= 10000 ? n : null;
             const cleanSrc = (a) => Array.isArray(a) ? a.filter((f) => typeof f === "string" && /^[0-9a-f]{16}$/.test(f)).slice(0, 4) : [];
             const cleanName = (s) => { s = String(s || "").replace(/[\u0000-\u001f\u007f]/g, "").trim(); return s ? [...s].slice(0, 24).join("").trim() : "Guest"; };
             const rs = snap.rs || {};
@@ -186,6 +237,7 @@
                 pauseWhen: /^(off|host|anyone)$/.test(snap.pauseWhen) ? snap.pauseWhen : "anyone",
                 wait: /^(everyone|host|off)$/.test(snap.wait) ? snap.wait : "off", rememberHost: snap.rememberHost === true, hold: null,
                 maxDiff: cleanDiff(snap.maxDiff), catchupAt: cleanCatchup(snap.catchupAt), aheadAt: cleanAhead(snap.aheadAt), excused: [],
+                size: cleanSize(snap.size) || 10000, guard: snap.guard !== false,
                 media: { key: snap.media && typeof snap.media.key === "string" ? snap.media.key : "", title: snap.media && typeof snap.media.title === "string" ? snap.media.title : "", src: cleanSrc(snap.media && snap.media.src) },
                 state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0, ...(rs.prev > 0 ? { prev: rs.prev } : {}) },
             };
@@ -204,7 +256,7 @@
             // 0 under 0.15 s, else tenths
             const shownDrift = (d) => Math.abs(d) < 0.15 ? 0 : Math.round(d * 10) / 10;
             const build = () => ({
-                code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
+                code, mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, size: R.size, guard: R.guard, excused: R.excused.slice(), waiting: R.hold ? R.hold.waiting.slice() : [], hostId: R.host, media: { ...R.media, src: R.media.src.slice() },
                 members: [...R.members.values()].sort((a, b) => a.order - b.order).map((m) => {
                     const e = { id: m.id, name: m.name, host: m.id === R.host, inPlayer: m.inPlayer, pick: !!m.picking, paused: m.paused, buf: m.buf, same: !!m.key && m.key === R.media.key };
                     if (m.cant) e.cant = m.cant;
@@ -354,12 +406,20 @@
                 else R.state = old;
             }
 
+            // against floods: newcomers 10 at once then 6 a minute, and a member's messages (never ours: they don't travel)
+            const allow = (b, burst, every, now) => { b.left = Math.min(burst, b.left + (now - b.at) / every); b.at = now; if (b.left < 1) return false; b.left--; return true; };
+            const joins = { left: 10, at: 0 };
             function handle(pub, m, now) {
                 if (!m || typeof m.t !== "string") return;
                 let mem = R.members.get(pub);
+                if (mem && R.guard && pub !== self && m.t !== "hello" && m.t !== "bye") {
+                    if (!mem.rate) mem.rate = { left: 3 * T.memberRate, at: now };
+                    if (!allow(mem.rate, 3 * T.memberRate, 1000 / T.memberRate, now)) return;
+                }
                 if (m.t === "hello") {
                     if (m.v !== PROTO_V) { emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
-                    if (!mem && R.members.size >= MAX_MEMBERS) { emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
+                    if (!mem && R.members.size >= Math.min(R.size, MAX_MEMBERS)) { emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
+                    if (!mem && R.guard && pub !== self && !allow(joins, 10, 10000, now)) { emit(pub, { t: "error", code: "busy", msg: "Many people joined this room just now: try again in a minute" }); return; }
                     mem = { id: pub, name: cleanName(m.name), n: typeof m.n === "string" ? m.n.slice(0, 32) : "", order: mem ? mem.order : ++order, lastPress: mem ? mem.lastPress : "", lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
                         avatar: (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined };
                     R.members.set(pub, mem);
@@ -439,6 +499,8 @@
                         }
                         break;
                     case "rememberHost": if (isHost && typeof m.rememberHost === "boolean") { R.rememberHost = m.rememberHost; sendRoom(now); } break;
+                    case "size": if (isHost && cleanSize(m.size)) { R.size = m.size; sendRoom(now); } break;
+                    case "guard": if (isHost && typeof m.guard === "boolean") { R.guard = m.guard; sendRoom(now); } break;
                     case "media":
                         mem.key = clampStr(m.key, 512); mem.inPlayer = !!m.key;
                         if (isHost && mem.key && mem.key !== R.media.key) {
@@ -481,7 +543,7 @@
                     case "mode": if (isHost && (m.mode === "shared" || m.mode === "host")) { R.mode = m.mode; sendRoom(now); } break;
                     case "pauseWhen": if (isHost && /^(off|host|anyone)$/.test(m.pauseWhen)) { R.pauseWhen = m.pauseWhen; sendRoom(now); } break;
                     case "promote":
-                        if (isHost && m.id !== R.host && R.members.has(m.id)) { R.host = m.id; sendRoom(now); emit(m.id, { t: "handoff" }); return "handoff"; }
+                        if (isHost && m.id !== R.host && R.members.has(m.id) && canHandOff()) { R.host = m.id; sendRoom(now); emit(m.id, { t: "handoff" }); return "handoff"; }
                         break;
                     case "resync": emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }, mem.lastPress ? { ref: mem.lastPress } : {})); break;
                     case "profile":
@@ -510,7 +572,7 @@
                     emit(null, b);
                 }
             }
-            const successor = () => [...R.members.values()].filter((m) => m.id !== self).sort((a, b) => a.order - b.order)[0];
+            const line = () => [...R.members.values()].filter((m) => m.id !== self).sort((a, b) => a.order - b.order).map((m) => m.id);
             // the members stopped hearing us in a room that remembers its host: stop where they did, drop the title when they do
             function unheard(spot, drop, now) {
                 if (!R.media.key) return;
@@ -528,7 +590,7 @@
                 const me = R.members.get(self);
                 emit(null, stateMsg("away", me ? me.name : "", now, self));
             }
-            return { handle, tick, successor, unheard, snapshot: (heardBeat) => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, media: { ...R.media }, rs: { ...R.state },
+            return { handle, tick, line, unheard, snapshot: (heardBeat) => ({ mode: R.mode, pauseWhen: R.pauseWhen, wait: R.wait, maxDiff: R.maxDiff, catchupAt: R.catchupAt, aheadAt: R.aheadAt, rememberHost: R.rememberHost, size: R.size, guard: R.guard, media: { ...R.media }, rs: { ...R.state },
                 // where the room stops if this host goes quiet now: members pause at the last beat they heard plus their patience
                 awayPos: clampPos(expected(R.state, (heardBeat || lastBeat || Clock.mono()) + T.hostSilent)) }), remembers: () => R.rememberHost };
         }
@@ -537,14 +599,19 @@
         function open(sess, h, opts) {
             let closed = false, pl = null, keys = null, hub = null, hubPub = null, epoch = 0, lastHubAt = 0;
             let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0, upAt = 0;
-            const started = Clock.mono(), seen = new Set(), seenOrder = [], firstBy = {};
+            const started = Clock.mono(), seen = new Map(), firstBy = {}; // seen: event id -> created_at, kept while it could still be accepted
             let staleHost = null; // since when the host's events only arrive too old
+            let aheadBy = 0; // joining: how far ahead host events we couldn't check yet were dated
             // a room that remembers its host: without them nobody runs it. Others still heard tell it from our own trouble
             let lastOtherAt = 0, lastBeatS = null, away = false;
             // hosting: when a relay last took one of our messages, and the last beat it took (what the members last heard)
             let outAt = 0, outBeatS = null, unheardStep = 0;
             const sentIds = new Map(); // event id -> beat time, or null
             let named = null;
+            // the room's line of hosts as checked (host last), our place in it if the host goes quiet, and a line to resume
+            let line = null, token = null, resumeLine = null, issued = null, issuedAt = 0, tokenSet = 0, askedAt = 0;
+            // per host key: its newest event time, when we last heard it, and its newest time when we stopped following it
+            const lastCreated = new Map(), heardAt = new Map(), marks = new Map();
             const relays = (sess.relays && sess.relays.filter(validRelay).length ? sess.relays.filter(validRelay) : DEFAULT_RELAYS).slice(0, 6);
             const later = (fn) => Promise.resolve().then(fn); // loopback without re-entrancy
 
@@ -570,12 +637,14 @@
                 } catch (e) { log.error("couldn't send a room message:", e); }
             }
             function hubOut(to, m) {
+                if (m.t === "handoff") m = { ...m, l: signLink(keys.kp, { r: keys.topic, n: epoch + 1, k: to, t: "to" }).c };
                 if (to === null || to === keys.kp.pub) later(() => deliver(m));
-                if (to !== keys.kp.pub) publish({ k: "h", e: epoch, to: to || undefined, m });
+                const whole = m.t === "welcome" || m.t === "error" ? { c: lineOut(line) } : {};
+                if (to !== keys.kp.pub) publish(Object.assign({ k: "h", e: epoch, l: line.links[epoch - 1].c, to: to || undefined, m }, whole));
             }
             function toHub(m) {
                 if (!hub) { publish({ k: "c", m }); return; }
-                later(() => { if (hub && hub.handle(keys.kp.pub, m, Clock.mono()) === "handoff") stepDown(); });
+                later(() => { if (hub && hub.handle(keys.kp.pub, m, Clock.mono()) === "handoff") stepDown(Clock.mono()); });
             }
             // a fresh mark each time: only what answers one of ours counts, not an old copy a relay still has
             const myHellos = new Map(); // mark -> when sent
@@ -591,41 +660,102 @@
                 if (closed || !m) return;
                 if (m.t === "beat") { if (!welcomed) return; if (typeof m.s === "number") lastBeatS = m.s; if (m.seq > lastSeq) toHub({ t: "resync" }); h.message(m); return; }
                 if (m.t === "rejoin") { welcomed = false; sayHello(); return; }
-                if (m.t === "handoff") { becomeHost(epoch + 1, null, true); return; }
+                if (m.t === "handoff") {
+                    const l = readLink(hubPub, m.l, keys.topic);
+                    if (l && l.t === "to" && l.n === epoch + 1 && l.k === keys.kp.pub) becomeHost({ f: line.f, links: [...line.links, l] }, null, true);
+                    return;
+                }
                 // the first answer to any of our hellos (one resent before the answer came gets one too)
                 if (m.t === "welcome") { if (welcomed || !myHellos.has(m.n)) return; helloAt = myHellos.get(m.n); welcomed = true; }
                 else if (!welcomed && m.t !== "error") return;
+                if (m.t === "line") { takeToken(m); return; }
                 if (m.t === "state" && m.state) {
                     if (m.state.seq < lastSeq && !/^(sync|revert|media)$/.test(m.action)) return; // late copy from a slower relay
                     lastSeq = Math.max(lastSeq, m.state.seq);
                 }
                 h.message(m);
             }
-            function becomeHost(e, snap, greet) {
-                hub = makeHub(keys.code, keys.kp.pub, snap || h.snapshot() || {}, hubOut);
-                hubPub = keys.kp.pub; epoch = e; lastHubAt = Clock.mono(); welcomed = false;
+            const setLine = (ln) => { line = ln; epoch = ln.links.length; token = null; };
+            function becomeHost(ln, snap, greet) {
+                hub = makeHub(keys.code, keys.kp.pub, snap || h.snapshot() || {}, hubOut, () => epoch < MAX_LINE);
+                setLine(ln); hubPub = keys.kp.pub; lastHubAt = Clock.mono(); welcomed = false; issued = null;
                 outAt = Clock.mono(); outBeatS = null; unheardStep = 0; sentIds.clear();
                 h.resetClock(true);
-                log.info("hosting the room on Nostr (epoch " + e + ")");
+                log.info("hosting the room on Nostr (host " + epoch + " of its line)");
                 if (greet) sayHello();
             }
-            function stepDown() { hub = null; hubPub = null; lastHubAt = Clock.mono(); }
-            function follow(pub, e) {
+            // we still head the line until whoever we named takes over; heard last at `at`
+            function stepDown(at) { hub = null; hubPub = keys.kp.pub; lastHubAt = at; welcomed = false; }
+            function take(ln, greet) {
+                if (hubPub && hubPub !== headOf(ln)) marks.set(hubPub, lastCreated.get(hubPub) || 0);
                 if (hub) log.info("another member is hosting the room now");
-                hub = null; hubPub = pub; epoch = e; welcomed = false;
+                hub = null; setLine(ln); hubPub = headOf(ln); welcomed = false;
                 h.resetClock();
+                if (greet) sayHello();
+            }
+            // our place in the host's line: who takes over if they go quiet
+            function takeToken(m) {
+                token = null;
+                if (!Array.isArray(m.links) || m.links.length > MAX_MEMBERS) return;
+                for (const c of m.links) {
+                    let f; try { f = JSON.parse(c[1]); } catch (e) { continue; }
+                    if (!f || f.k !== keys.kp.pub) continue;
+                    const l = readLink(hubPub, c, keys.topic);
+                    if (l && l.t === "line" && l.n === epoch + 1) token = l;
+                    return;
+                }
+            }
+            const quiet = (pub) => pub === keys.kp.pub ? !hub && Clock.mono() - lastHubAt >= T.hostSilent : !(Clock.mono() - (heardAt.get(pub) || -Infinity) < T.hostSilent);
+            // a "line" link counts only once whoever signed it has gone quiet, and never in a room that remembers its host
+            const lineOk = (l) => !h.remembersHost() && quiet(l.by);
+            // whether a host's line beats ours; alive: its host just showed it's there
+            function better(d, alive) {
+                if (!line) return true;
+                const c = line.links, n = d.links;
+                let p = 0;
+                while (p < c.length && p < n.length && c[p].c[2] === n[p].c[2]) p++;
+                // it goes on from our host
+                if (p === c.length && n.length > c.length) return n[p].t === "to" || lineOk(n[p]);
+                // someone earlier, who named the next host only in case they went quiet, is back
+                if (p === n.length && n.length < c.length) return c[p].t === "line" && alive;
+                if (p === c.length || p === n.length) return false;
+                // the same host named two: a handoff over a place in line, then the newer set and the lower rank
+                const a = c[p], b = n[p];
+                if (a.t !== b.t) return b.t === "to";
+                if (a.t === "to") return false;
+                return (b.set > a.set || (b.set === a.set && b.rank < a.rank)) && lineOk(b);
+            }
+            // the line a host message claims: the whole of it in a welcome, else one link on from ours
+            async function claimed(pub, e, p) {
+                if (p.c) {
+                    const ln = await readLine(p.c, keys.code, keys.topic);
+                    return ln && ln.links.length === e && headOf(ln) === pub ? ln : null;
+                }
+                if (!line) return null;
+                if (e === epoch + 1 || e === epoch) {
+                    const l = readLink(e === 1 ? line.f : line.links[e - 2].k, p.l, keys.topic);
+                    return l && l.n === e && l.k === pub ? { f: line.f, links: [...line.links.slice(0, e - 1), l] } : null;
+                }
+                if (e < epoch && line.links[e - 1].k === pub) return { f: line.f, links: line.links.slice(0, e) };
+                return null;
+            }
+            // a host we can't place yet: our hello gets its whole line
+            function askLine() {
+                const now = Clock.mono();
+                if (!hello || now - askedAt < T.join) return;
+                askedAt = now;
                 sayHello();
             }
             async function onEvent(ev, via) {
                 if (closed || !keys || !ev || ev.pubkey === keys.kp.pub || seen.has(ev.id)) return;
                 // a relay could pass on anything: only events their key signed, so no one passes for someone else
                 if (ev.kind !== KIND || !verifyEvent(ev)) return;
-                seen.add(ev.id); seenOrder.push(ev.id);
-                firstBy[via] = (firstBy[via] || 0) + 1;
-                if (seenOrder.length > 3000) seen.delete(seenOrder.shift());
+                // remembered only if it opens with the room's key, so outsiders can't crowd out what we've seen
+                seen.set(ev.id, ev.created_at);
                 let p;
-                try { p = await unseal(keys.key, ev.content); } catch (e) { return; }
-                if (closed || !p || typeof p !== "object" || !p.m) return;
+                try { p = await unseal(keys.key, ev.content); } catch (e) { seen.delete(ev.id); return; }
+                if (closed || !p || typeof p !== "object" || !p.m) { seen.delete(ev.id); return; }
+                firstBy[via] = (firstBy[via] || 0) + 1;
                 // only a lower bound: a replay can't be dated ahead
                 const age = Math.floor(Date.now() / 1000) - ev.created_at;
                 if (!(age <= T.maxAge)) {
@@ -638,20 +768,27 @@
                 }
                 if (p.k === "c") {
                     if (ev.pubkey !== hubPub) lastOtherAt = Clock.mono();
-                    if (hub && hub.handle(ev.pubkey, p.m, Clock.mono()) === "handoff") stepDown();
+                    if (hub && hub.handle(ev.pubkey, p.m, Clock.mono()) === "handoff") stepDown(Clock.mono());
                     return;
                 }
                 if (p.k !== "h" || (p.to && p.to !== keys.kp.pub)) return;
                 if (p.to && p.m.n !== undefined && !myHellos.has(p.m.n)) return;
+                const e = p.e;
+                if (!Number.isSafeInteger(e) || e < 1 || e > MAX_LINE) return;
+                // a host we stopped following signs again, well after the last we had from them: they're back
+                const fresh = marks.has(ev.pubkey) && ev.created_at >= marks.get(ev.pubkey) + T.hostSilent / 1000;
+                if (ev.created_at >= (lastCreated.get(ev.pubkey) || 0)) { lastCreated.set(ev.pubkey, ev.created_at); heardAt.set(ev.pubkey, Clock.mono()); }
+                if (!(line && ev.pubkey === hubPub && e === epoch)) {
+                    const ln = await claimed(ev.pubkey, e, p);
+                    if (closed) return;
+                    if (!ln) { if (!line && -age > T.maxAge - 10) aheadBy = -age; if (!hub && (!line || quiet(hubPub))) askLine(); return; }
+                    // an answer to one of our hellos: its host is there now
+                    if (!better(ln, fresh || p.to === keys.kp.pub)) { if (e < epoch && !marks.has(ev.pubkey) && !hub) askLine(); return; }
+                    take(ln, p.m.t !== "welcome");
+                }
                 staleHost = null;
                 // the host would find ours too old
                 if (-age > T.maxAge - 10) { fatal(clockOff(-age, "behind")); return; }
-                const e = Number(p.e) || 0;
-                // newest epoch wins; ties go to the lower key
-                if (!(ev.pubkey === hubPub && e === epoch)) {
-                    if (e > epoch || (e === epoch && (hubPub === null || ev.pubkey < hubPub))) follow(ev.pubkey, e);
-                    else return;
-                }
                 lastHubAt = Clock.mono();
                 if (away) { away = false; log.info("the host is back"); h.hostBack(); if (welcomed) toHub({ t: "resync" }); }
                 deliver(p.m);
@@ -659,26 +796,44 @@
             function tick() {
                 if (closed || !keys) return;
                 const now = Clock.mono();
+                // past the age limit an event is dropped anyway
+                const oldest = Math.floor(Date.now() / 1000) - T.maxAge - 1;
+                for (const [id, c] of seen) if (c < oldest) seen.delete(id);
                 if (hub) {
-                    // nobody has heard us for a while: the members stopped at our last beat plus their patience, and do the same 5 minutes on
-                    if (now - outAt > T.hostSilent && hub.remembers() && (unheardStep || hub.successor())) {
+                    const next = hub.line();
+                    // nobody has heard us for a while, so whoever is next in line takes over
+                    if (now - outAt > T.hostSilent && next.length && !hub.remembers()) { log.info("nobody has heard us for a while: whoever is next in line takes over"); stepDown(outAt); return; }
+                    // in a room that remembers its host, the members stopped at our last beat plus their patience, and do the same 5 minutes on
+                    if (now - outAt > T.hostSilent && hub.remembers() && (unheardStep || next.length)) {
                         const spot = (outBeatS === null ? outAt : outBeatS) + T.hostSilent, drop = now - spot > T.hostGone;
                         if (unheardStep < (drop ? 2 : 1)) { unheardStep = drop ? 2 : 1; log.info(drop ? "unheard for 5 minutes: the room drops its title, as its members did" : "the room's members can't hear us: the room stops where they did"); hub.unheard(spot, drop, now); }
                     }
                     hub.tick(now);
+                    // who takes over if we go quiet, in order: nobody in a room that remembers its host
+                    const ids = hub.remembers() || epoch >= MAX_LINE ? [] : next, key = ids.join();
+                    if (key !== issued || (ids.length && now - issuedAt > T.lineEvery)) {
+                        issued = key; issuedAt = now; tokenSet = Math.max(tokenSet + 1, Math.floor(Date.now() / 1000));
+                        hubOut(null, { t: "line", links: ids.map((k, rank) => signLink(keys.kp, { r: keys.topic, n: epoch + 1, k, t: "line", set: tokenSet, rank }).c) });
+                    }
                     return;
                 }
                 // never reached one: give up; lost them later: keep trying
                 if (!up) { if (!joinStart && now - started > T.relays && !pl.upCount()) fatal("Couldn't reach any public Nostr relay. Check your internet connection, or use your own server."); return; }
                 if (staleHost && now - staleHost.since > 2 * T.hostSilent) { fatal(clockOff(staleHost.age, "ahead of")); return; }
                 if (!welcomed && hello && now - lastHello >= T.hello) sayHello();
+                // we stepped down: whoever we named takes over, or we carry on
+                if (hubPub === keys.kp.pub) {
+                    if (now - lastHubAt > T.hostSilent + (h.members().length + 1) * T.electStep && !pl.limited(T.hostSilent)) becomeHost(line, null, true);
+                    return;
+                }
                 const othersHeard = now - lastOtherAt < T.hostSilent;
                 // a host we heard but who never let us in, and went quiet since we're connected: as good as none
                 const sinceUp = now - Math.max(lastHubAt, upAt);
                 if (hubPub === null || (!welcomed && sinceUp > T.join)) {
-                    if (sess.snap && now - joinStart > T.resume) { becomeHost((Number(sess.snap.epoch) || 0) + 1, sess.snap, true); return; }
+                    if (resumeLine && now - joinStart > T.resume) { becomeHost(resumeLine, sess.snap, true); return; }
                     // members are there but nobody answers: the room's host is gone, and it remembers them
                     if (!welcomed && othersHeard && now - joinStart > T.resume) { if (!away) { away = true; log.info("the room's members are there, its host isn't"); } h.hostAway({ joining: true, online: true }); return; }
+                    if (!welcomed && !staleHost && aheadBy && now - Math.max(joinStart, upAt) > T.join) { fatal(clockOff(aheadBy, "behind")); return; }
                     if (!welcomed && !staleHost && now - Math.max(joinStart, upAt) > T.join) fatal("Couldn't find " + (settings.hideCode ? "that room" : "room " + showCode(keys.code)) + ". Check the code, and that whoever created the room still has Stremio open.");
                     return;
                 }
@@ -688,11 +843,9 @@
                     h.hostAway({ lastBeat: lastBeatS, online: othersHeard || pl.acceptedWithin(T.hostSilent) });
                     return;
                 }
-                // host went quiet: next in line takes over (not while we're rate-limited ourselves)
-                if (now - lastHubAt > T.hostSilent && !pl.limited(T.hostSilent)) {
-                    const order = h.members().filter((id) => id !== hubPub), i = order.indexOf(keys.kp.pub);
-                    if (i >= 0 && now - lastHubAt > T.hostSilent + i * T.electStep) becomeHost(epoch + 1, null, true);
-                }
+                // host went quiet: next in line takes over, by the place the host gave us (not while we're rate-limited ourselves)
+                if (token && token.by === hubPub && token.n === epoch + 1 && now - lastHubAt > T.hostSilent + token.rank * T.electStep && !pl.limited(T.hostSilent))
+                    becomeHost({ f: line.f, links: [...line.links, token] }, null, true);
             }
             function fatal(msg) { close(); h.fatal(msg); }
             const clockOff = (s, way) => "Your clock is " + Math.max(1, Math.round(s / 60)) + " minutes " + way + " the host's. Set it to update automatically, then join again.";
@@ -702,7 +855,7 @@
                 clearInterval(timer);
                 if (keys) {
                     // a room that remembers its host keeps them: they're back with the invite
-                    if (hub) { const s = hub.successor(); if (s && !hub.remembers()) hub.handle(keys.kp.pub, { t: "promote", id: s.id }, Clock.mono()); }
+                    if (hub) { const s = hub.line()[0]; if (s && !hub.remembers()) hub.handle(keys.kp.pub, { t: "promote", id: s }, Clock.mono()); }
                     else publish({ k: "c", m: { t: "bye" } });
                 }
                 const p = pl;
@@ -711,7 +864,14 @@
             const timer = setInterval(tick, T.tick);
 
             (async () => {
-                keys = await roomKeys(sess.code || newCode(), opts.seed);
+                // a new room: its founder's key gives the code and names us its first host, then is dropped
+                let founded = null, founder = null;
+                if (!sess.code) founder = keyPair(generateSecretKey());
+                keys = await roomKeys(sess.code || await codeOf(founder.pub), opts.seed);
+                if (closed) return;
+                if (founder) founded = { f: founder.pub, links: [signLink(founder, { r: keys.topic, n: 1, k: keys.kp.pub, t: "to" })] };
+                // a room we hosted, to run again if nobody else does
+                if (sess.snap && sess.snap.line) { const ln = await readLine(sess.snap.line, keys.code, keys.topic); if (ln && headOf(ln) === keys.kp.pub) resumeLine = ln; }
                 if (closed) return;
                 const accepted = (id) => {
                     if (!sentIds.has(id)) return;
@@ -725,7 +885,7 @@
                     if (n > 0 && !up) {
                         up = true; upAt = Clock.mono();
                         if (!joinStart) joinStart = Clock.mono();
-                        if (!sess.code && !hub && !hubPub) becomeHost(1, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff, catchupAt: sess.catchupAt, aheadAt: sess.aheadAt, rememberHost: sess.rememberHost }, false);
+                        if (founded && !hub && !hubPub) becomeHost(founded, { mode: sess.mode, pauseWhen: sess.pauseWhen, wait: sess.wait, maxDiff: sess.maxDiff, catchupAt: sess.catchupAt, aheadAt: sess.aheadAt, rememberHost: sess.rememberHost, size: sess.size, guard: sess.guard }, false);
                         h.open();
                     } else if (n === 0 && up) { up = false; welcomed = false; h.status("reconnecting"); } // the hello once back needs its welcome
                 }, accepted);
@@ -746,7 +906,7 @@
                 },
                 hosting: () => !!hub,
                 // the last beat a relay took: what the members last heard, at most
-                snapshot: () => hub ? Object.assign({ epoch }, hub.snapshot(outBeatS)) : null,
+                snapshot: () => hub ? Object.assign({ line: lineOut(line) }, hub.snapshot(outBeatS)) : null,
                 relays: () => relays.slice(),
                 relayStatus: () => {
                     const up = pl ? pl.up() : [];
@@ -892,7 +1052,7 @@
                 hostAway: (info) => { if (S.session === sess) hostAway(info); },
                 hostBack: () => { if (S.session === sess) hostBack(); },
                 remembersHost: () => !!(S.room && S.room.rememberHost),
-                snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: S.room && S.room.wait, maxDiff: S.room && S.room.maxDiff, catchupAt: S.room && S.room.catchupAt, aheadAt: S.room && S.room.aheadAt, rememberHost: !!(S.room && S.room.rememberHost), media: S.room && S.room.media, rs: S.rs }),
+                snapshot: () => ({ mode: S.room && S.room.mode, pauseWhen: S.room && S.room.pauseWhen, wait: S.room && S.room.wait, maxDiff: S.room && S.room.maxDiff, catchupAt: S.room && S.room.catchupAt, aheadAt: S.room && S.room.aheadAt, rememberHost: !!(S.room && S.room.rememberHost), size: S.room && S.room.size, guard: !(S.room && S.room.guard === false), media: S.room && S.room.media, rs: S.rs }),
                 members: () => ((S.room && S.room.members) || []).map((m) => m.id),
             }, { seed: settings.nostrSeed });
             return;
@@ -1054,7 +1214,7 @@
                 S.you = m.you; S.conn = "connected"; S.connMsg = ""; retries = 0; restartAt = 0;
                 roomRv = -1; roomPending = []; roomGapSince = 0; resyncAt = 0;
                 // a server knows rooms only by their tag; Nostr rooms say their code
-                if (S.session) { if (viaNostr()) S.session.code = m.room; S.session.create = false; }
+                if (S.session) { if (viaNostr() && !S.session.code) S.session.code = m.room; S.session.create = false; }
                 // a server can say what its invites say
                 if (S.session && !viaNostr()) S.session.invite = inviteFrom(m.invite);
                 S.lastCode = roomCode();

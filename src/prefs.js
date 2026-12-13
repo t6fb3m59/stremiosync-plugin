@@ -7,7 +7,7 @@
             options: [{ label: "Everyone", value: "everyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the room starts a title, jumps, or plays from a pause, it waits paused until those players have loaded that point, then starts them together. Everyone: every player, and anyone opening the title while it plays; whoever is still loading after 30 s is left to catch up. Only the host: just the host's player. Off: only a moment, for whoever pressed. Players that load later start where the room is." },
         { key: "rememberHost", type: "toggle", label: "Room: Remember the host", def: false,
-            description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the host leaves or disconnects, nobody else becomes host. Where nobody else can control playback (rooms without a server, and rooms where only the host controls it), the room pauses until the host is back, and after 5 minutes it stops its video. The host gets the room back by joining again with the invite." },
+            description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the host leaves or disconnects, nobody else becomes host. Where nobody else can control playback (rooms without a server, and rooms where only the host controls it), the room pauses until the host is back, and after 5 minutes it stops its video. The host gets the room back by joining again with the invite. WARNING: in rooms without a server, this is only secure if it was on before anyone else joined, and stayed on. Otherwise, while the host is away, someone who was in the room earlier can show people joining for the first time a room they run instead." },
         { key: "maxDiff", type: "select", label: "Room: Max time difference", def: "0",
             options: [{ label: "Off", value: "0" }, { label: "2 seconds", value: "2" }, { label: "5 seconds", value: "5" }, { label: "10 seconds", value: "10" }, { label: "30 seconds", value: "30" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. When someone falls further behind than this, everyone else pauses where they are while that person catches up (playing a little faster), then all continue together. Small gaps are caught up without pausing. Start now or play goes on without them until they're back within it." },
@@ -46,6 +46,12 @@
         { key: "logLevel", type: "select", label: "Console log", def: "warn",
             options: [{ label: "Problems only", value: "warn" }, { label: "What it does", value: "info" }, { label: "Everything (for troubleshooting)", value: "debug" }],
             description: "Just for you. How much StremioSync writes to the developer tools console. Errors always show. Never includes room codes, invites or passwords." },
+        // advanced: details most people never need
+        { key: "roomSize", type: "select", label: "Advanced room: Room size", def: "max",
+            options: [{ label: "Largest allowed", value: "max" }, { label: "2 people", value: "2" }, { label: "4 people", value: "4" }, { label: "6 people", value: "6" }, { label: "8 people", value: "8" }, { label: "12 people", value: "12" }, { label: "16 people", value: "16" }],
+            description: "The host's choice applies to everyone in the room; yours, to rooms you host. The most people the room lets in. Rooms without a server take up to 24; on a server, never more than that server allows, whatever is chosen here. Making it smaller never removes anyone already in the room." },
+        { key: "floodGuard", type: "toggle", label: "Advanced room: Limits against floods", def: true,
+            description: "The host's choice applies to everyone in the room; yours, to rooms you host. Slows down someone trying to flood the room. Without a server: up to 10 people join at once, then 6 a minute, and anyone sending more than 20 messages a second has the rest ignored. On a server: at most 8 people from one network (an IPv6 /64 counts as one). A server that sets its own limit always applies it, whatever is chosen here." },
     ];
     const seAPI = (typeof StremioEnhancedAPI !== "undefined" && StremioEnhancedAPI && typeof StremioEnhancedAPI.registerSettings === "function") ? StremioEnhancedAPI : null;
     let prefsInPanel = !seAPI;
@@ -75,8 +81,10 @@
     const myCatchupAt = () => { const n = Number(settings.catchupAt); return isFinite(n) && n > 0 ? n : 0.75; };
     const myAheadAt = () => { const n = Number(settings.aheadAt); return isFinite(n) && n > 0 ? n : 0.25; };
     const myWait = () => (/^(everyone|host|off)$/.test(settings.waitFor) ? settings.waitFor : "off");
+    // "max": the largest a server takes; rooms without one stop at their own limit
+    const mySize = () => { const n = Number(settings.roomSize); return Number.isInteger(n) && n >= 2 ? n : 10000; };
     // a new room's rules, all of them
-    const newRoomRules = () => ({ pauseWhen: settings.pauseWhen, wait: myWait(), maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt(), rememberHost: !!settings.rememberHost });
+    const newRoomRules = () => ({ pauseWhen: settings.pauseWhen, wait: myWait(), maxDiff: myMaxDiff(), catchupAt: myCatchupAt(), aheadAt: myAheadAt(), rememberHost: !!settings.rememberHost, size: mySize(), guard: settings.floodGuard !== false });
     const roomRules = () => JSON.stringify(newRoomRules());
     function applyRoomRule() {
         if (!isHost() || !inRoom() || !S.room) return;
