@@ -748,13 +748,15 @@
             }
             async function onEvent(ev, via) {
                 if (closed || !keys || !ev || ev.pubkey === keys.kp.pub || seen.has(ev.id)) return;
-                // a relay could pass on anything: only events their key signed, so no one passes for someone else
-                if (ev.kind !== KIND || !verifyEvent(ev)) return;
-                // remembered only if it opens with the room's key, so outsiders can't crowd out what we've seen
-                seen.set(ev.id, ev.created_at);
+                if (ev.kind !== KIND) return;
+                // opening it is cheap and stops anyone without the code before the costly signature check
                 let p;
-                try { p = await unseal(keys.key, ev.content); } catch (e) { seen.delete(ev.id); return; }
-                if (closed || !p || typeof p !== "object" || !p.m) { seen.delete(ev.id); return; }
+                try { p = unseal(keys.key, ev.content); } catch (e) { return; }
+                if (!p || typeof p !== "object" || !p.m) return;
+                // a relay could pass on anything: only events their key signed, so no one passes for someone else
+                if (!verifyEvent(ev)) return;
+                // remembered only once it opens and is signed, so outsiders can't crowd out what we've seen
+                seen.set(ev.id, ev.created_at);
                 firstBy[via] = (firstBy[via] || 0) + 1;
                 // only a lower bound: a replay can't be dated ahead
                 const age = Math.floor(Date.now() / 1000) - ev.created_at;
