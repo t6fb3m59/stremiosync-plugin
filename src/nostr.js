@@ -428,7 +428,8 @@
                 if (!scold(pub, now)) { mem.owed = { msg, ref, revert: revert || !!(mem.owed && mem.owed.revert) }; return; }
                 mem.owed = null;
                 emit(pub, { t: "denied", msg, ref });
-                if (revert) emit(pub, stateMsg("revert", "", now));
+                // what changed in the room goes to everyone first, not just with this
+                if (revert) { sendRoom(now); emit(pub, stateMsg("revert", "", now)); }
             }
             function handle(pub, m, now) {
                 if (!m || typeof m.t !== "string") return;
@@ -566,7 +567,7 @@
                     case "promote":
                         if (isHost && m.id !== R.host && R.members.has(m.id) && canHandOff()) { R.host = m.id; sendRoom(now); emit(m.id, { t: "handoff" }); return "handoff"; }
                         break;
-                    case "resync": emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }, mem.lastPress ? { ref: mem.lastPress } : {})); break;
+                    case "resync": sendRoom(now); emit(pub, Object.assign(stateMsg("sync", "", now), { room: fullView() }, mem.lastPress ? { ref: mem.lastPress } : {})); break;
                     case "profile":
                         mem.avatar = (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined;
                         if (typeof m.name === "string" && m.name.trim()) mem.name = cleanName(m.name);
