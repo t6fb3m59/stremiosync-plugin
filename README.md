@@ -22,7 +22,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 - **Safe with debrid:** your debrid keys and stream links never leave your Stremio. Rooms only learn which title and episode is playing, and everyone plays through their own account.
 - **Everyone follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the room's file from their own sources (by torrent, across debrid services and add-ons).
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
-- **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone, only the host or nobody to load, remember the host, a maximum time difference, and how far behind or ahead a player may be before its speed brings it back.
+- **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone, only the host or nobody to load, remember the host, a maximum time difference, how far behind or ahead a player may be before its speed brings it back, a room size, and limits against floods.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.
 - **Resilient:** automatic reconnects, rooms that survive short outages, and relays that limit how often you send are worked around rather than dropped.
 - **Tight sync:** everyone's player starts and stops at the same moment, within milliseconds of each other, and small gaps close with a little speed, never by skipping. [How it works](docs/how-it-works.md) has the details.
@@ -72,7 +72,7 @@ Where new rooms go is set under **Servers** in the plugin's settings: public Nos
 
 ## Compatibility
 
-Rooms use protocol version **4**. A plugin and a server (or another member's plugin hosting a Nostr room) that speak different versions refuse each other with a clear message asking to update. Plugin 1.3.0 and later work with server 1.3.0 and later.
+Rooms use protocol version **5**. A plugin and a server (or another member's plugin hosting a Nostr room) that speak different versions refuse each other with a clear message asking to update. Plugin 1.4.0 and later work with server 1.4.0 and later.
 
 StremioSync isn't actively tested alongside other Stremio Enhanced plugins. If it conflicts with one you use, please [open an issue](https://github.com/t6fb3m59/stremiosync-plugin/issues): compatibility reports are welcome.
 
