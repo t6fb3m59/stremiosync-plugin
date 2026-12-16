@@ -6,7 +6,7 @@ Report security issues as normal [GitHub issues](../../issues) on this repositor
 
 ## What the plugin shares
 
-- **Never stream links or add-on addresses.** With a debrid service, a stream link or a configured add-on's address contains the account's API key. The room only learns which title and episode is playing (`type/id/videoId`), its name, and keyed fingerprints of the host's file; everyone plays with their own add-ons.
+- **Never stream links or addon addresses.** With a debrid service, a stream link or a configured addon's address contains the account's API key. The room only learns which title and episode is playing (`type/id/videoId`), its name, and keyed fingerprints of the host's file; everyone plays with their own addons.
 - **Your name and picture:** the name you type, or your Stremio profile's name copied from Stremio's profile menu (never your account's email), and which of Stremio's own profile pictures you show (a number, never a picture address).
 - **No identity across rooms or servers.** The ID sent to a server is different for every server and room (derived from the server's address and the room's code with a secret that never leaves the plugin; random when creating a room). On Nostr, each room gets its own signing key.
 - **Invite links keep the invite on your device.** The invite sits after `#` in the link, which browsers never send to a server: GitHub, which hosts the page the link opens, only sees that someone opened it. The page loads nothing else and hands the invite straight to Stremio.

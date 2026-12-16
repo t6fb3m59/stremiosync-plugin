@@ -30,7 +30,7 @@ export function inviteLines(path) {
     return list;
 }
 
-// add-ons' notice videos: every entry needs its SHA-256, length and size; other fields are kept for later
+// addons' notice videos: every entry needs its SHA-256, length and size; other fields are kept for later
 export function noticeVideos(path) {
     const list = JSON.parse(read(path));
     for (const v of list) {

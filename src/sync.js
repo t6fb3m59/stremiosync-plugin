@@ -40,7 +40,7 @@
         if (mediaKey() === key || onTitlePage(key)) return;
         openTitle(key);
     }
-    // whether any of your add-ons can show this title, as Stremio decides for its title page; null when it can't be told
+    // whether any of your addons can show this title, as Stremio decides for its title page; null when it can't be told
     async function addonsKnow(key) {
         try {
             const core = stremioCore();
@@ -112,7 +112,7 @@
         if (isPlayer()) return hideCover("the room's file is playing");
         if (!(h === "#/" || h === "" || onTitlePage(cover.key))) return hideCover("you went elsewhere");
         if (!pick || pick.key !== cover.key) return hideCover("the room moved on");
-        if (Date.now() - cover.since > 20000) { pick.done = true; toast("Your add-ons are taking long: pick a source to watch along"); return hideCover("add-ons too slow"); }
+        if (Date.now() - cover.since > 20000) { pick.done = true; toast("Your addons are taking long: pick a source to watch along"); return hideCover("addons too slow"); }
     }
     setInterval(syncCover, 200);
     window.addEventListener("keydown", (e) => { if (cover && e.key === "Escape" && e.isTrusted) { e.stopImmediatePropagation(); e.preventDefault(); if (pick) pick.done = true; hideCover("you asked to see the sources"); } }, true);

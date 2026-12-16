@@ -20,7 +20,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 
 - **No accounts, nothing to host:** rooms run through public Nostr relays (or your own), end-to-end encrypted with the room code. If the host leaves, the room moves to someone else, or waits for them if it remembers its host.
 - **Safe with debrid:** your debrid keys and stream links never leave your Stremio. Rooms only learn which title and episode is playing, and everyone plays through their own account.
-- **Everyone follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the room's file from their own sources (by torrent, across debrid services and add-ons).
+- **Everyone follows the host:** when the host opens a title or the next episode, everyone's Stremio opens it too and plays the room's file from their own sources (by torrent, across debrid services and addons).
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
 - **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone, only the host or nobody to load, remember the host, a maximum time difference, how far behind or ahead a player may be before its speed brings it back, a room size, and limits against floods.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.

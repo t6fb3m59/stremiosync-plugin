@@ -121,7 +121,7 @@
         playerKind = "none";
         return null;
     }
-    // the room only learns <type>/<id>/<videoId>; the stream and add-on URLs (with debrid keys) never leave
+    // the room only learns <type>/<id>/<videoId>; the stream and addon URLs (with debrid keys) never leave
     function mediaKey() {
         if (!isPlayer()) return "";
         const parts = location.hash.split("?")[0].split("/");
@@ -136,7 +136,7 @@
         for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
         return h.toString(36);
     }
-    // the title's page, where your own add-ons list sources
+    // the title's page, where your own addons list sources
     function titlePage(key) {
         if (!titleKey(key)) return null;
         return "#/detail/" + key;

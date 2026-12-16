@@ -162,8 +162,8 @@
         }
         const cant = !!(rm && cantOpen && cantOpen.key === rm.key && mediaKey() !== rm.key);
         let open = rm && titlePage(rm.key) && mediaKey() !== rm.key && (cant || !onTitlePage(rm.key))
-            ? `<button class="btn${cant ? " ghost" : ""}" data-a="open"${cant ? " disabled" : ""} title="${cant ? "None of your add-ons can open this title" : "Opens it in your Stremio and plays it from your own sources"}">Open room's title</button>` : "";
-        if (cant) open += `<div class="note">None of your add-ons can open this title.</div>`;
+            ? `<button class="btn${cant ? " ghost" : ""}" data-a="open"${cant ? " disabled" : ""} title="${cant ? "None of your addons can open this title" : "Opens it in your Stremio and plays it from your own sources"}">Open room's title</button>` : "";
+        if (cant) open += `<div class="note">None of your addons can open this title.</div>`;
         if (shownHold() && canControl() && ((S.room && S.room.waiting) || []).length)
             open += `<button class="btn ghost" data-a="go" title="Start playing now; whoever is still loading catches up">Start now</button>`;
         setHTML(root.getElementById("nowTitle"), what);
@@ -198,7 +198,7 @@
             const waited = shownHold() && ((S.room && S.room.waiting) || []).includes(m.id);
             const [icon, tip, extra, cls] = gone ? [ICON.away, "The host disconnected", "Disconnected", " gone"] : waited ? (S.rs.catchup ? [ICON.ahead, "Catching up: the room waits for them"] : m.pick ? [ICON.pick, "Choosing a source: the room waits for them"] : [ICON.wait, "Loading: the room waits for them"]).concat("", " wait")
                 : m.cant === "play" ? [ICON.cant, "Their player can't play this title's stream"]
-                : m.cant ? [ICON.cant, "None of their add-ons can open this title"]
+                : m.cant ? [ICON.cant, "None of their addons can open this title"]
                 : m.pick ? [ICON.pick, "Choosing a source"]
                 : !m.inPlayer ? [ICON.away, "Not watching: browsing Stremio"]
                 : !m.same ? [ICON.other, "Watching another title"]

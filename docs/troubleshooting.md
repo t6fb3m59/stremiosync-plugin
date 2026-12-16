@@ -12,9 +12,9 @@
 
 **The Watch together button doesn't appear.** In Stremio Enhanced → Settings → Plugins, make sure StremioSync is switched on, then restart Stremio.
 
-**"This stream played your add-on's notice video".** Your debrid service doesn't have the file ready yet (or the add-on hit an error or a limit), so the add-on played its short notice video instead. The room isn't told about it and doesn't wait for you. Open the stream again once the file is ready.
+**"This stream played your addon's notice video".** Your debrid service doesn't have the file ready yet (or the addon hit an error or a limit), so the addon played its short notice video instead. The room isn't told about it and doesn't wait for you. Open the stream again once the file is ready.
 
-**An add-on's notice video set the room's title anyway.** The plugin only knows the notice videos on its list. Open an issue with the add-on's name and `StremioSyncDebug().file` (the open file's size and length, run while the notice video plays; the web player shows only the length, so use the built-in mpv if you can) so it can be added.
+**An addon's notice video set the room's title anyway.** The plugin only knows the notice videos on its list. Open an issue with the addon's name and `StremioSyncDebug().file` (the open file's size and length, run while the notice video plays; the web player shows only the length, so use the built-in mpv if you can) so it can be added.
 
 **Toasts appear but someone's player doesn't follow.** Their plugin can't control their player. Check `StremioSyncDebug().player` on their side:
 - `none` while watching: an unsupported setup. External players (VLC, mpv) can't be synced; switch to the built-in player or the built-in mpv, then reopen the stream. See [Supported players](../README.md#supported-players).
@@ -22,7 +22,7 @@
 
 **Someone keeps drifting.** Their stream is probably buffering (an hourglass next to them in the list; hover an icon there to see what it means). Pick a lower-quality or cached stream. To close a gap now, click the gap number left of the room button to jump to the room, or hold it to catch up with speed while you hold it.
 
-**Friend shows a crossed-out page in the list.** They're on another title or episode. Click **Open room's title** and pick any stream, or open the same episode by hand. Sync starts as soon as the title and episode match; which add-on or quality each person uses doesn't matter.
+**Friend shows a crossed-out page in the list.** They're on another title or episode. Click **Open room's title** and pick any stream, or open the same episode by hand. Sync starts as soon as the title and episode match; which addon or quality each person uses doesn't matter.
 
 ## Rate limits on Nostr
 

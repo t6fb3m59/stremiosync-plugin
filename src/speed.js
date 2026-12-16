@@ -82,7 +82,7 @@
     // your play, pause or seek: sent to the room and applied here
     function localAction(type, v, opts) {
         const now = Clock.mono(), o = opts || {};
-        if (noticeVideo(v) === true) { note("your", type, "on the add-on's notice video → not sent"); return; }
+        if (noticeVideo(v) === true) { note("your", type, "on the addon's notice video → not sent"); return; }
         if (hostLocked()) { note("your", type, "does nothing: the room waits for its host"); if (type === "seek") enforce(true); return; }
         if (!canControl()) {
             note("your", type, "refused: only the host controls playback");
@@ -158,10 +158,10 @@
         const notice = inRoom() && v && key ? noticeVideo(v) : false;
         if (notice === true && !vis.notice) {
             vis.notice = true;
-            note("the stream played the add-on's notice video, not the title's file → the room isn't told");
+            note("the stream played the addon's notice video, not the title's file → the room isn't told");
             // not the room's: a start held for the room goes back to Stremio's own
             if (load && load.key === key && load.holdStart) { load.holdStart = false; if (v.paused) stremioCommand("paused", false); }
-            toast("This stream played your add-on's notice video instead of the file (still downloading on your debrid service, or an error). The room isn't told. Open the stream again once the file is ready.", true);
+            toast("This stream played your addon's notice video instead of the file (still downloading on your debrid service, or an error). The room isn't told. Open the stream again once the file is ready.", true);
         }
         if (!inRoom() || !S.room || !v || !sameMedia() || notice === true) { catchupOff(); holdCatch = false; jumpCatch = false; }
         syncController();
@@ -261,10 +261,10 @@
         // we open what the host plays, so a new title waits for us (not one without a page to open)
         const followNow = settings.autoFollow && !isHost() && !(rk2 && !titlePage(rk2));
         if (followNow !== lastFollow) { lastFollow = followNow; lastStatus = 0; }
-        // an add-on installed since: the title can be opened after all
+        // an addon installed since: the title can be opened after all
         if (cantNow && cantOpen.byAddons && Date.now() - cantOpen.checked > 5000) {
             const c = cantOpen; c.checked = Date.now();
-            addonsKnow(c.key).then((known) => { if (known && cantOpen === c) { cantOpen = null; note("one of your add-ons can open the room's title now"); lastStatus = 0; lastView = ""; render(); } });
+            addonsKnow(c.key).then((known) => { if (known && cantOpen === c) { cantOpen = null; note("one of your addons can open the room's title now"); lastStatus = 0; lastView = ""; render(); } });
         }
         syncWaitCard();
         if (!pace) paintPace();

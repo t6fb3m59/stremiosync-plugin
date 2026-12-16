@@ -82,7 +82,7 @@
     let pick = null;
     let navs = 0;
     window.addEventListener("hashchange", () => { navs++; if (pick && pick.played && isPlayer()) pick.played.reached = true; });
-    let cantOpen = null; // { key }: the room's title your add-ons can't open
+    let cantOpen = null; // { key }: the room's title your addons can't open
     let page = null;
     let arrivedFromRoom = null;
 
@@ -256,7 +256,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         const matches = want.length ? links.filter((l, i) => prints[i].some((f) => want.includes(f))) : [];
         if (pick && !pick.done && (links.length !== pick.seen || src.answered !== pick.seenAnswered)) {
             pick.seen = links.length; pick.seenAnswered = src.answered;
-            note("title page: " + links.length + " sources, " + matches.length + " with the host's file" + (src.answered ? ", every add-on has answered" : ""));
+            note("title page: " + links.length + " sources, " + matches.length + " with the host's file" + (src.answered ? ", every addon has answered" : ""));
         }
         markSources(new Set(matches.map((l) => l.href)));
         if (!page || page.key !== rm.key) page = { key: rm.key, fromRoom: !!(arrivedFromRoom && arrivedFromRoom.key === rm.key && Date.now() - arrivedFromRoom.at < 5000), scrolled: false };
@@ -267,7 +267,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             try { firstMark.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* ignore */ }
         }
         if (links.length && cantOpen && cantOpen.key === rm.key) cantOpen = null;
-        // every add-on answered with sources that don't carry the title: none of yours knows it, so it can't be the room's here
+        // every addon answered with sources that don't carry the title: none of yours knows it, so it can't be the room's here
         if (src.bare && src.answered && !(cantOpen && cantOpen.key === rm.key)) titleUnknown(rm.key);
         // Stremio's routing put the title page back before the player opened
         const p = pick && pick.key === rm.key && pick.played;
@@ -321,7 +321,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     async function coreState(name) {
         try { const c = stremioCore(); return c ? await c.getState(name) : null; } catch (e) { return null; }
     }
-    // the title page's sources as Stremio's core holds them (never the add-ons themselves: their addresses can hold keys)
+    // the title page's sources as Stremio's core holds them (never the addons themselves: their addresses can hold keys)
     let srcState = null;
     async function readSources(key) {
         const md = await coreState("meta_details");
@@ -342,18 +342,18 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         const links = all.filter((l) => linkKey(l.href) === key);
         srcState = {
             key, links, all: all.length,
-            // every add-on has answered (none still loading)
+            // every addon has answered (none still loading)
             answered: groups.length > 0 && groups.every((g) => g && g.content && g.content.type !== "Loading"),
             bare: !links.length && all.some((l) => !linkKey(l.href)),
         };
         return srcState;
     }
-    // none of your add-ons can show the room's title: you stay where you are, the room doesn't wait, the panel says why
+    // none of your addons can show the room's title: you stay where you are, the room doesn't wait, the panel says why
     function titleUnknown(key, byAddons) {
         cantOpen = { key, byAddons, checked: Date.now() };
-        note("none of your add-ons can open the room's title → staying here; the room doesn't wait for you");
+        note("none of your addons can open the room's title → staying here; the room doesn't wait for you");
         if (pick) pick.done = true;
-        hideCover("none of your add-ons can open this title");
+        hideCover("none of your addons can open this title");
         lastStatus = 0;
         if (uiBuilt && !S.open) toggle();
         else { lastView = ""; render(); }
@@ -370,7 +370,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
     }, 500);
     const mediaTitle = () => playerTitle.slice(0, 120);
 
-    // add-ons' notice videos (debrid still downloading, a limit, an error), known by exact size and length.
+    // addons' notice videos (debrid still downloading, a limit, an error), known by exact size and length.
     // Not by hash: size and length are cheap to get, a hash means fetching the file
     const NOTICE_VIDEOS = new Map();
     for (const [bytes, dur] of INCLUDE_JSON("assets/notice-videos.json", "bytes seconds")) NOTICE_VIDEOS.set(bytes, (NOTICE_VIDEOS.get(bytes) || []).concat(dur));
@@ -385,7 +385,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
         try { bytes = Number(api.getProperty("file-size")); dur = Number(api.getProperty("duration")); } catch (e) { /* nothing open */ }
         return { bytes: bytes > 0 ? bytes : null, dur: dur > 0 ? Math.round(dur * 1000) / 1000 : null };
     }
-    // the web player can't see a file's size: Stremio's streaming server asks the add-on for one byte of it.
+    // the web player can't see a file's size: Stremio's streaming server asks the addon for one byte of it.
     // Only for files as long as a notice video, once per stream, and given up on after 2 s
     const webSizes = new Map(); // stream + length -> bytes, 0 (unknown), or null (asking)
     async function askSize(seg) {
@@ -403,7 +403,7 @@ a[class*="last-used-"] [class*="flag-"]{background:var(--action-background-color
             return m ? Number(m[1]) : r.status === 200 ? Number(r.headers.get("content-length")) || 0 : 0;
         } catch (e) { return 0; } finally { clearTimeout(t); ac.abort(); } // the abort also stops a whole file sent anyway
     }
-    // an add-on's notice video playing: true, false, or null while it can't be told yet
+    // an addon's notice video playing: true, false, or null while it can't be told yet
     function noticeVideo(v) {
         if (!v || !isPlayer()) return false;
         const f = openFile(v);
