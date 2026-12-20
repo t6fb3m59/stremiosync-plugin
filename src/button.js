@@ -262,7 +262,7 @@
         else if (S.conn === "error") { cls += " bad"; }
         dot.className = cls; label.textContent = text;
         if (dock) {
-            const color = { ok: "var(--action-color, rgba(34,179,101,1))", wait: "var(--warning-color, rgba(255,165,0,1))", bad: "var(--danger-color, rgba(220,38,38,1))" }[cls.split(" ")[1]];
+            const color = { ok: "var(--success-color, rgba(34,179,101,1))", wait: "var(--warning-color, rgba(255,165,0,1))", bad: "var(--danger-color, rgba(220,38,38,1))" }[cls.split(" ")[1]];
             const d = dock.lastElementChild;
             d.style.display = color ? "block" : "none";
             d.style.background = color || "";
