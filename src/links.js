@@ -80,7 +80,7 @@
         return { pack, unpack, RELAYS_V1 };
     })();
     // invite links open this page, which hands the token to Stremio; the part after # never reaches the server
-    const INVITE_PAGE = "https://t6fb3m59.github.io/stremiosync/#";
+    const INVITE_PAGE = "https://stremiosync.logkar.xyz/#";
     const INVITE_TEXT = "Join my Stremio watch party:";
     const INVITE_LINES = INCLUDE_JSON("assets/invite-lines.json");
     // a server's own invite text and lines; anything missing or not text keeps ours
@@ -195,7 +195,7 @@
     // the invite itself in pasted text (its token, or an old ss1. invite), without the message around it
     function inviteToken(text) {
         text = String(text || "");
-        const m = /ss1\.[A-Za-z0-9_-]{8,}/.exec(text) || /stremiosync\/#([A-Za-z0-9]+)|[?&]ss=([A-Za-z0-9]+)/.exec(text);
+        const m = /ss1\.[A-Za-z0-9_-]{8,}/.exec(text) || /stremiosync(?:\.logkar\.xyz)?\/#([A-Za-z0-9]+)|[?&]ss=([A-Za-z0-9]+)/.exec(text);
         return m ? m[1] || m[2] || m[0] : null;
     }
     // finds an invite in pasted text: a link, markdown, ?ss=, an old ss1. invite, or (bare) the token alone
@@ -203,7 +203,7 @@
         text = String(text || "");
         const m = /ss1\.([A-Za-z0-9_-]{8,})/.exec(text);
         if (!m) {
-            const l = /stremiosync\/#([A-Za-z0-9]+)|[?&]ss=([A-Za-z0-9]+)/.exec(text);
+            const l = /stremiosync(?:\.logkar\.xyz)?\/#([A-Za-z0-9]+)|[?&]ss=([A-Za-z0-9]+)/.exec(text);
             const t = l ? l[1] || l[2] : bare && /^\s*[A-Za-z0-9]+\s*$/.test(text) ? text.trim() : null;
             return t ? Token.unpack(t) : null;
         }

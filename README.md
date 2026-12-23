@@ -3,7 +3,7 @@
 [![CI](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/t6fb3m59/stremiosync-plugin/actions/workflows/ci.yml)
 [![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
-**Home page:** [t6fb3m59.github.io/stremiosync](https://t6fb3m59.github.io/stremiosync/)
+**Home page:** [stremiosync.logkar.xyz](https://stremiosync.logkar.xyz/)
 
 Watch Stremio together. StremioSync is a [Stremio Enhanced](https://github.com/REVENGE977/stremio-enhanced) plugin for watch parties with friends: create a room, send the invite, and play, pause and seek stay in sync for everyone.
 
@@ -40,7 +40,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 3. Friends click the link in it (a page that opens Stremio) and are in. Or they paste the code from it in StremioSync, under **Join**.
 4. Open any title. Everyone follows, and playback stays in sync.
 
-The link opens a small page on GitHub Pages that hands the invite to Stremio. The invite sits after `#` in the link, and browsers never send that part anywhere: **the invite never leaves your device**, and GitHub only sees that someone opened the page.
+The link opens a small page on GitHub Pages that hands the invite to Stremio. The invite sits after `#` in the link, and browsers never send that part anywhere: **the invite never leaves your device**. GitHub, which hosts the page, and [GoatCounter](https://www.goatcounter.com), which counts visits anonymously (no cookies, no IP addresses stored), only learn that someone opened it.
 
 The host can switch playback control between **Everyone** and **Only the host** at any time, and hand hosting to someone else with **Make host** next to their name.
 
