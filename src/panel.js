@@ -32,7 +32,7 @@
               <button class="btn ghost" data-a="leave">Cancel</button>`;
         } else if (v.startsWith("idle")) {
             const join = settings.tab === "join";
-            panel.innerHTML = header("Watch Together") + `
+            panel.innerHTML = phone() ? phoneIdle() : header("Watch Together") + `
               <label>Your name</label><input id="name" maxlength="24" value="${esc(settings.name)}">
               <div class="seg" style="margin-top:18px"><button data-tab="join" class="${join ? "on" : ""}">Join</button><button data-tab="create" class="${join ? "" : "on"}">Create</button></div>
               ${join ? `
@@ -81,11 +81,12 @@
             const enter = (e) => {
                 if (e.key !== "Enter") return;
                 const id = e.target.id;
-                panel.querySelector(id === "code" ? "[data-a=join]" : "[data-a=joininvite],[data-a=create]").click();
+                if (id === "name" && phone()) { e.target.blur(); phoneEditName(false); return; }
+                panel.querySelector(id === "code" ? "[data-a=join]" : id === "invite" ? "[data-a=joininvite]" : "[data-a=joininvite],[data-a=create]").click();
             };
             panel.querySelectorAll("input").forEach((i) => i.addEventListener("keydown", enter));
         } else if (v === "room") {
-            panel.innerHTML = header("Watch Together") + `
+            panel.innerHTML = phone() ? phoneRoom() : header("Watch Together") + `
               <div id="conn"></div>
               <div id="now"><div id="nowTitle"></div><div id="nowHow"></div><div id="nowWhere"></div><div id="nowOpen"></div></div>
               <div id="share"></div>
@@ -120,7 +121,7 @@
             if (err) setHTML(err, S.conn === "error" && S.connMsg ? `<div class="banner err-box">${esc(S.connMsg)}</div>` : "");
             const w = whereText(); panel.querySelectorAll(".where").forEach((el) => { if (el.innerHTML !== w) el.innerHTML = w; });
             const busy = !!S.session || !!S.resolving;
-            panel.querySelectorAll('[data-a="create"],[data-a="join"],[data-a="joininvite"]').forEach((b) => {
+            panel.querySelectorAll('[data-a="create"],[data-a="join"],[data-a="joininvite"]' + (phone() ? ',[data-a="pasteinvite"]' : "")).forEach((b) => {
                 if (!b.dataset.label) b.dataset.label = b.textContent;
                 const mine = busy && S.pressed === b.dataset.a;
                 b.disabled = busy;
@@ -177,13 +178,18 @@
         const msg = inviteMessage(sess);
         // a bare link, so chat apps show the page's preview card; the code for when the link doesn't open Stremio
         const text = [msg.text, link].filter(Boolean).join(" ") + "\nOr paste this code in StremioSync: " + invite + (msg.line ? "\n" + msg.line : "");
-        setHTML(root.getElementById("share"), `<div class="card invite">
+        const small = phone();
+        S.inviteText = text;
+        if (small) {
+            setHTML(root.getElementById("share"), phoneShare(text));
+            setHTML(root.getElementById("codeLine"), `<div class="code-line"><span>Room code</span><span class="code">${settings.hideCode ? "Hidden" : esc(Nostr.showCode(code))}</span></div>`);
+        } else setHTML(root.getElementById("share"), `<div class="card invite">
             <div class="invite-acts"><button class="btn" data-copy="${esc(text)}">${copyLabel(text, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
             <div class="code-line"><span>Room code</span>${settings.hideCode ? `<span class="code hid" role="img" aria-label="Room code hidden" title="Hidden. Copy invite still works."><span aria-hidden="true">${decoyCode()}</span></span>` : `<span class="code">${esc(Nostr.showCode(code))}</span>`}</div></div>`);
 
         const mode = (S.room && S.room.mode) || "shared";
         const seg = (attr, value, opts) => `<div class="seg rule-seg">${opts.map(([k, l]) => `<button data-${attr}="${k}" class="${value === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
-        setHTML(root.getElementById("rules"), isHost()
+        setHTML(root.getElementById("rules"), small ? phoneRules(mode) : isHost()
             ? `<div class="rule-label">Playback control</div>${seg("mode", mode, [["shared", "Everyone"], ["host", "Only the host"]])}`
             : `<div class="rule"><span>Playback control</span><span class="rule-val">${mode === "host" ? "Only the host" : "Everyone"}</span></div>`);
 
@@ -206,6 +212,7 @@
                 : [m.paused ? ICON.pause : ICON.play, (m.paused ? "Paused" : "Playing") + (drift === null ? ", in step with the room" : ", " + Math.abs(drift).toFixed(1) + " s " + (drift > 0 ? "behind" : "ahead of") + " the room"),
                     drift === null ? "" : (drift > 0 ? "+" : "−") + Math.abs(drift).toFixed(1) + "s"];
             const me = m.id === S.you, canPromote = isHost() && !m.host;
+            if (small) return phoneMember(m, { tip, cls, me, canPromote });
             return `<div class="mem${m.host ? " host" : ""}${gone ? " gone" : ""}${canPromote ? " can" : ""}">
               <div class="av" style="background:${colorFor(m.id)}33;color:${colorFor(m.id)}"${m.host ? ' title="Host: controls the room"' : ""}>${esc((m.name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(m.avatar))}" alt=""></div>
               <div class="nm"><span class="who">${esc(m.name)}</span>${me ? '<span class="you">you</span>' : ""}</div>
@@ -267,7 +274,8 @@
             if (isHost()) { send({ t: "mode", mode: t.dataset.mode }); settings.createMode = t.dataset.mode; save(); }
             return;
         }
-        if (t.dataset.promote) { send({ t: "promote", id: t.dataset.promote }); return; }
+        if (t.dataset.mem) { S.openMem = S.openMem === t.dataset.mem ? null : t.dataset.mem; render(); return; }
+        if (t.dataset.promote) { S.openMem = null; send({ t: "promote", id: t.dataset.promote }); return; }
         if (t.dataset.pref) { applyPrefs({ [t.dataset.pref]: !settings[t.dataset.pref] }); return; }
         const readForm = () => {
             const n = val("name"); if (n) settings.name = n;
@@ -281,7 +289,7 @@
                 go(u);
             });
         };
-        if (/^(create|join|joininvite)$/.test(t.dataset.a || "")) S.pressed = t.dataset.a;
+        if (/^(create|join|joininvite|pasteinvite)$/.test(t.dataset.a || "")) S.pressed = t.dataset.a;
         switch (t.dataset.a) {
             case "close": toggle(); break;
             case "prefs": S.prefsOpen = true; lastView = ""; render(); break;
@@ -317,12 +325,16 @@
             }
             case "create": {
                 readForm();
-                settings.createMode = val("mode") || "shared"; save();
+                settings.createMode = val("mode") || (phone() && settings.createMode) || "shared"; save();
                 withTarget((u) => startSession(u.nostr ? Object.assign(nostrSession("", u.relays), { create: true, mode: settings.createMode }, newRoomRules())
                     : { url: u.url, label: u.label, code: Nostr.newCode(), create: true, mode: settings.createMode }));
                 break;
             }
+            case "share": navigator.share({ text: S.inviteText }).catch((err) => { if (err.name !== "AbortError") copy(S.inviteText); }); break;
+            case "editname": phoneEditName(true); break;
+            case "namedone": phoneEditName(false); break;
             case "pasteinvite":
+                if (phone()) { phonePaste(); break; }
                 if (navigator.clipboard && navigator.clipboard.readText) {
                     navigator.clipboard.readText().then((x) => useInvite(x), () => toast("Couldn't read the clipboard: " + pasteHint(), true));
                 } else toast(pasteHint().replace(/^p/, "P"), true);

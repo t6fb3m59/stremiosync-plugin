@@ -225,7 +225,7 @@ ${SERVERS_CSS}
  .panel.side label{margin:10px 0 5px}.panel.side .btn{margin-top:12px}.panel.side .invite .btn{margin-top:0}.panel.side .note{font-size:13px;margin-top:8px;line-height:1.35}.panel.side .linkbtn{margin-top:0}.panel.side .sec{margin-top:16px}
  .tg{margin:6px 0}.tg::before{content:"";position:absolute;inset:-12px -6px}}
 `;
-    let root, pill, panel, scrim, toasts, uiBuilt = false, lastView = "";
+    let root, pill, panel, scrim, toasts, uiBuilt = false, lastView = "", lastPhone = false;
     const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const COLORS = ["#7b5bf5", "#3ddc84", "#ff6b9a", "#4cc9f0", "#b388ff", "#2ec4b6", "#a3e635", "#f472b6"]; // no yellow: it marks the host
     const colorFor = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) | 0; return COLORS[Math.abs(h) % COLORS.length]; };

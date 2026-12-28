@@ -75,7 +75,7 @@
         root = host.attachShadow({ mode: "open" });
         // Stremio plays at 2x while a mouse button is held anywhere outside its control bar
         host.addEventListener("mousedown", (e) => e.stopPropagation());
-        root.innerHTML = `<style>${CSS}</style><div class="pill" id="pill"><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="scrim" id="scrim" hidden></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
+        root.innerHTML = `<style>${CSS}${PHONE_CSS}</style><div class="pill" id="pill"><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="scrim" id="scrim" hidden></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
         pill = root.getElementById("pill");
         panel = root.getElementById("panel");
         panel.addEventListener("animationend", (e) => { if (e.target === panel) panel.classList.remove("opening"); });
@@ -118,7 +118,7 @@
         ["mouseout", "mouseleave", "pointerout", "pointerleave"].forEach((t) => window.addEventListener(t, leftWindow, true));
         // the device's back button closes the panel first
         window.addEventListener("enhanced-android-back", (e) => { if (S.open && !e.defaultPrevented) { e.preventDefault(); toggle(); } });
-        window.addEventListener("resize", () => { placePill(); placePanel(); });
+        window.addEventListener("resize", () => { placePill(); placePanel(); if (S.open && phone() !== lastPhone) render(); });
         // closes on a click outside; a click on the video that closes it does nothing else
         document.addEventListener("mousedown", (e) => {
             if (!S.open) return;
@@ -164,6 +164,7 @@
         const sheet = !side && phoneUpright();
         panel.classList.toggle("side", side);
         panel.classList.toggle("sheet", sheet);
+        panel.classList.toggle("ph", side || sheet);
         if (!panel.hidden) scrim.hidden = !(sheet || side && !player);
         if (side || sheet) { ["left", "right", "top", "bottom"].forEach((k) => { panel.style[k] = ""; }); return; }
         if (player) {
@@ -236,6 +237,7 @@
             panel.classList.add("closing"); scrim.classList.add("closing");
             setTimeout(() => { if (mine === panelAnim && !S.open) { panel.hidden = scrim.hidden = true; panel.classList.remove("closing"); } }, slides ? 200 : 100);
         } else panel.hidden = scrim.hidden = true;
+        if (S.open && phone()) { S.codeOpen = S.pasteByHand = false; S.openMem = null; }   // starts simple again
         lastView = ""; render(); placePanel();
         note("panel", S.open ? "opened" : "closed", "(" + (dock && dock.isConnected ? "docked in " + dock.dataset.kind : "floating") + ", " + view() + ")");
     }
@@ -275,7 +277,7 @@
         // keep the form up for a moment while connecting, so a quick join goes straight to the room
         if (S.session && Date.now() - (S.sessionAt || 0) < BUSY_AFTER && lastView.startsWith("idle")) return lastView;
         if (S.session) return "busy";
-        return "idle:" + settings.tab;
+        return "idle:" + (phone() ? "" : settings.tab);
     }
 
     // view change: resize first, then fade the content in
@@ -319,9 +321,9 @@
         if (!S.open) return;
 
         const v = view();
-        if (v !== lastView) {
+        if (v !== lastView || phone() !== lastPhone) {
             const swap = lastView !== "" && !panel.hidden, from = panel.offsetHeight;
-            lastView = v; buildView(v); updateDynamic(v); placePanel();
+            lastView = v; lastPhone = phone(); buildView(v); updateDynamic(v); placePanel();
             if (swap) swapIn(from);
         }
         updateDynamic(v);
