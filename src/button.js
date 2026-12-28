@@ -113,6 +113,8 @@
             if (S.open && inPlayerDock() && !e.relatedTarget) e.stopImmediatePropagation();
         };
         ["mouseout", "mouseleave", "pointerout", "pointerleave"].forEach((t) => window.addEventListener(t, leftWindow, true));
+        // the device's back button closes the panel first
+        window.addEventListener("enhanced-android-back", (e) => { if (S.open && !e.defaultPrevented) { e.preventDefault(); toggle(); } });
         window.addEventListener("resize", () => { placePill(); placePanel(); });
         // closes on a click outside; a click on the video that closes it does nothing else
         document.addEventListener("mousedown", (e) => {
@@ -145,11 +147,16 @@
         y = Math.max(8, Math.min(window.innerHeight - h - 8, y));
         pill.style.left = x + "px"; pill.style.top = y + "px";
     }
+    const lowScreen = () => window.innerHeight <= 500 && window.innerWidth > window.innerHeight;
+    const onTouch = () => !!window.matchMedia && matchMedia("(hover: none)").matches;
     const inPlayerDock = () => !!(dock && dock.isConnected && dock.dataset.kind === "player");
     function placePanel() {
         if (!S.open) return;
         const player = inPlayerDock();
         panel.classList.toggle("inplayer", player);
+        const side = player && lowScreen();
+        panel.classList.toggle("side", side);
+        if (side) { ["left", "right", "top", "bottom"].forEach((k) => { panel.style[k] = ""; }); return; }
         if (player) {
             // at the height of Stremio's player menus, centred over our button
             const r = dock.getBoundingClientRect(), pw = panel.offsetWidth || 340;
@@ -161,7 +168,7 @@
         }
         panel.style.right = "auto";
         const r = anchor().getBoundingClientRect();
-        const pw = 340;
+        const pw = panel.offsetWidth || 340;
         let x = Math.min(window.innerWidth - pw - 10, Math.max(10, r.right - pw));
         const below = window.innerHeight - r.bottom;
         panel.style.left = x + "px";

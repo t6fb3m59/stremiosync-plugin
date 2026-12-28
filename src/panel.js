@@ -187,7 +187,7 @@
             ? `<div class="rule-label">Playback control</div>${seg("mode", mode, [["shared", "Everyone"], ["host", "Only the host"]])}`
             : `<div class="rule"><span>Playback control</span><span class="rule-val">${mode === "host" ? "Only the host" : "Everyone"}</span></div>`);
 
-        // for the host, hovering someone shows "Make host"
+        // for the host, hovering someone shows "Make host" (always there on touch screens)
         let list = (S.room && S.room.members) || [];
         // a server lets the host's slot go: shown as last seen while the room waits for them
         if (away && lastHost && S.room && lastHost.id === S.room.hostId && !list.some((m) => m.id === lastHost.id)) list = [{ ...lastHost, host: true }].concat(list);
@@ -249,10 +249,17 @@
         useInvite(text);
     }
 
+    const pasteHint = () => (onTouch() ? "hold the Invite field and choose Paste" : "paste with Ctrl+V into the Invite field");
+
     function onClick(e) {
         const t = e.target.closest("button");
         note("panel click:", t ? (t.dataset.a || (t.dataset.mode ? "mode " + t.dataset.mode : t.dataset.promote ? "make host" : t.dataset.copy ? "copy" : t.dataset.tab ? "tab " + t.dataset.tab : t.textContent.trim().slice(0, 20))) : "(not a button: " + (e.target.tagName || "?") + ")");
-        if (!t) return;
+        if (!t) {
+            // no hover on a touch screen: a tap on a state icon says what it means
+            const tip = onTouch() && e.target.closest(".tag[title],.bit[title]");
+            if (tip) toast(tip.title, true);
+            return;
+        }
         const val = (id) => { const el = root.getElementById(id); return el ? el.value.trim() : ""; };
         if (t.dataset.tab) { settings.tab = t.dataset.tab; save(); lastView = ""; render(); return; }
         if (t.dataset.copy) { copy(t.dataset.copy); return; }
@@ -316,8 +323,8 @@
             }
             case "pasteinvite":
                 if (navigator.clipboard && navigator.clipboard.readText) {
-                    navigator.clipboard.readText().then((x) => useInvite(x), () => toast("Couldn't read the clipboard: paste with Ctrl+V into the Invite field", true));
-                } else toast("Paste with Ctrl+V into the Invite field", true);
+                    navigator.clipboard.readText().then((x) => useInvite(x), () => toast("Couldn't read the clipboard: " + pasteHint(), true));
+                } else toast(pasteHint().replace(/^p/, "P"), true);
                 break;
             case "leave": leave(false); break;
             case "go": send({ t: "go" }); break;

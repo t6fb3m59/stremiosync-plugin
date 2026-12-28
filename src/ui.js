@@ -66,9 +66,11 @@
 .pace{font-size:13px;font-weight:700;line-height:1;min-width:5.4em;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;color:var(--ss-fg);transition:color 600ms ease}
 .dot.ok{background:var(--ss-action);box-shadow:0 0 8px var(--ss-action)} .dot.wait{background:var(--ss-warning);animation:pulse 1s infinite} .dot.bad{background:var(--ss-danger)}
 @keyframes pulse{50%{opacity:.35}}
-.panel{position:fixed;z-index:2147483001;width:340px;max-height:min(620px,calc(100vh - 24px));overflow:auto;border-radius:var(--ss-radius);padding:20px 20px 18px;
+.panel{position:fixed;z-index:2147483001;width:min(340px,calc(100vw - 20px));max-height:min(620px,calc(100vh - 24px));overflow:auto;border-radius:var(--ss-radius);padding:20px 20px 18px;
  background:var(--ss-modal);color:var(--ss-fg);font-size:13.5px;line-height:1.4;box-shadow:var(--ss-glow)}
 .panel.inplayer{max-height:calc(100vh - 13rem);box-shadow:0 0 2.7rem var(--drop-shadow-color,rgba(0,0,0,.5));backdrop-filter:blur(15px)}
+/* a wide but low screen, like a phone on its side: a sheet at the edge, as tall as the screen */
+.panel.side{top:0;right:0;bottom:0;left:auto;max-height:none;border-radius:var(--ss-radius) 0 0 var(--ss-radius);padding-right:calc(20px + var(--safe-area-inset-right,0px))}
 .panel.ohide{opacity:0;transition:opacity 200ms}
 /* opens like Stremio's profile menu */
 .panel.opening{animation:rise 350ms ease-in-out}
@@ -127,6 +129,11 @@ select option{background:var(--ss-modal)}
 .tag{font-size:12px;color:var(--ss-dim);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;cursor:default}.tag .ic{width:16px;height:16px}.tag.wait{color:var(--ss-notice)}
 .mk{display:none;height:28px;padding:0 11px;border-radius:calc(var(--ss-radius) - 3px);border:1px solid color-mix(in srgb,var(--ss-notice) 50%,transparent);background:color-mix(in srgb,var(--ss-notice) 8%,transparent);color:var(--ss-notice);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;transition:background-color var(--ss-ease),color var(--ss-ease)}
 .mem.can:hover .mk{display:block;order:-1}.mk:hover{background:var(--ss-notice);color:var(--ss-notice-fg)}
+/* touch: nothing waits for a hover, and everything is big enough for a finger */
+@media (hover:none){.mem.can .mk{display:block;order:-1;height:36px}.mk:hover{background:color-mix(in srgb,var(--ss-notice) 8%,transparent);color:var(--ss-notice)}
+ .mem{min-height:44px}.tag{min-width:36px;min-height:36px;justify-content:flex-end}.x{min-width:44px;min-height:44px}.linkbtn{min-height:40px}
+ input,select{height:44px;font-size:16px}.copy,.seg button,.rule-seg button{height:44px}.btn{height:46px}
+ .tg{margin:6px 0}.tg::before{content:"";position:absolute;inset:-12px -6px}}
 .tg{width:36px;height:21px;border-radius:11px;background:var(--ss-line);position:relative;cursor:pointer;border:0;flex:none;transition:background-color var(--ss-ease)}
 .tg::after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--ss-fg);transition:left var(--ss-ease)}
 .tg.on{background:var(--ss-accent)}.tg.on::after{left:18px;background:var(--ss-accent-fg)}
