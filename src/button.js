@@ -1,5 +1,5 @@
     // --- the room button, docked in Stremio's bars (or the floating pill)
-    let hostEl = null, dock = null;
+    let hostEl = null, dock = null, noBarSince = 0;
     const hasClass = (el, prefix) => !!el && !!el.classList && [...el.classList].some((c) => c.startsWith(prefix));
     const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
     function dockTarget() {
@@ -48,8 +48,15 @@
             if (!paceEl) paceEl = makePaceEl();
             if (paceEl.parentNode !== t.box || paceEl.nextSibling !== dock) { t.box.insertBefore(paceEl, dock); paintPace(); }
         } else if (paceEl && paceEl.isConnected) paceEl.remove();
-        if (!t) {
+        if (t) noBarSince = 0;
+        else {
             if (dock) { dock.remove(); dock = null; }
+            // Stremio's bars take a moment at the start and between pages: the pill is for when there are none
+            if (settings.dock !== "floating") {
+                if (!document.querySelector('[class*="route-container"]')) noBarSince = 0;
+                else if (!noBarSince) noBarSince = Date.now();
+                if (!noBarSince || Date.now() - noBarSince < 3000) { pill.hidden = true; return; }
+            }
             if (pill.hidden) { pill.hidden = false; render(); }
             return;
         }
@@ -75,7 +82,7 @@
         root = host.attachShadow({ mode: "open" });
         // Stremio plays at 2x while a mouse button is held anywhere outside its control bar
         host.addEventListener("mousedown", (e) => e.stopPropagation());
-        root.innerHTML = `<style>${CSS}${PHONE_CSS}</style><div class="pill" id="pill"><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="scrim" id="scrim" hidden></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
+        root.innerHTML = `<style>${CSS}${PHONE_CSS}</style><div class="pill" id="pill" hidden><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="scrim" id="scrim" hidden></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
         pill = root.getElementById("pill");
         panel = root.getElementById("panel");
         panel.addEventListener("animationend", (e) => { if (e.target === panel) panel.classList.remove("opening"); });
@@ -111,6 +118,7 @@
             }
         };
         setInterval(syncIdle, 150);
+        syncIdle();
         // every page of Stremio has a header of its own: ours goes in before it's drawn, so the search box doesn't jump
         const BARS = '[class*="horizontal-nav-bar-container-"],[class*="control-bar-buttons-menu-container-"]';
         new MutationObserver((records) => {
