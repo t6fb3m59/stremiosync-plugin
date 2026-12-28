@@ -111,6 +111,12 @@
             }
         };
         setInterval(syncIdle, 150);
+        // every page of Stremio has a header of its own: ours goes in before it's drawn, so the search box doesn't jump
+        const BARS = '[class*="horizontal-nav-bar-container-"],[class*="control-bar-buttons-menu-container-"]';
+        new MutationObserver((records) => {
+            const added = records.some((r) => [...r.addedNodes].some((n) => n.nodeType === 1 && (n.matches(BARS) || n.querySelector(BARS))));
+            if (added || dock && !dock.isConnected) syncDock();   // Board is kept, and only shown again
+        }).observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
         // don't let the controls hide when the mouse leaves the window while the panel is open
         const leftWindow = (e) => {
             if (S.open && inPlayerDock() && !e.relatedTarget) e.stopImmediatePropagation();
