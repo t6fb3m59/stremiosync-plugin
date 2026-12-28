@@ -43,5 +43,5 @@ body:
     id: debug
     attributes:
       label: Debug output
-      description: Run `StremioSyncDebug()` in Stremio Enhanced's dev tools console and paste the result (remove stream URLs if they're private).
+      description: Run `StremioSyncDebug()` in Stremio Enhanced's dev tools console and paste the result. It leaves out names, pictures and room codes, but says what the room is watching.
       render: json

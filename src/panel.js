@@ -260,7 +260,7 @@
 
     function onClick(e) {
         const t = e.target.closest("button");
-        note("panel click:", t ? (t.dataset.a || (t.dataset.mode ? "mode " + t.dataset.mode : t.dataset.promote ? "make host" : t.dataset.copy ? "copy" : t.dataset.tab ? "tab " + t.dataset.tab : t.textContent.trim().slice(0, 20))) : "(not a button: " + (e.target.tagName || "?") + ")");
+        note("panel click:", t ? (t.dataset.a || (t.dataset.mode ? "mode " + t.dataset.mode : t.dataset.promote ? "make host" : t.dataset.copy ? "copy" : t.dataset.tab ? "tab " + t.dataset.tab : "a button without a name")) : "(not a button: " + (e.target.tagName || "?") + ")");
         if (!t) {
             // no hover on a touch screen: a tap on a state icon says what it means
             const tip = onTouch() && e.target.closest(".tag[title],.bit[title]");
@@ -408,17 +408,16 @@
         window.addEventListener("hashchange", joinFromLink);
         log.info("loaded");
     }
-    // run StremioSyncDebug() in the dev tools console
+    // run StremioSyncDebug() in the dev tools console. People paste it into bug reports: no names, pictures or room codes
     window.StremioSyncDebug = () => ({
-        conn: S.conn, connMsg: S.connMsg, room: S.room ? roomCode() : null, you: S.you, host: isHost(),
-        log: timeline.slice(), isHost: isHost(),
-        profileName: { using: settings.name, followsProfile: settings.nameAuto, lastSeen: nameSeen.name, where: nameSeen.spot,
+        conn: S.conn, connMsg: S.connMsg, inRoom: !!S.room, you: S.you, isHost: isHost(), log: logLines(),
+        profileName: { followsProfile: settings.nameAuto, seen: !!nameSeen.name, inUse: nameSeen.name === settings.name, where: nameSeen.spot,
             secondsAgo: nameSeen.at ? Math.round((Date.now() - nameSeen.at) / 1000) : null, skipped: nameSeen.skipped,
             spotsNow: document.querySelectorAll(PROFILE_NAME_SPOTS).length, pluginBuild: "profile-name-2" },
-        myPicture: { detected: readAvatar(), remembered: settings.avatar, inRoom: ((S.room && S.room.members) || []).filter((m) => m.id === S.you).map((m) => m.avatar)[0] },
-        members: ((S.room && S.room.members) || []).map((m) => m.name + (m.id === S.you ? " (you)" : "") + (m.host ? " (host)" : "")), roomVersion: roomRv,
+        myPicture: { detected: !!readAvatar(), remembered: !!settings.avatar, inRoom: ((S.room && S.room.members) || []).some((m) => m.id === S.you && m.avatar) },
+        members: ((S.room && S.room.members) || []).map((m) => m.id + (m.id === S.you ? " (you)" : "") + (m.host ? " (host)" : "")), roomVersion: roomRv,
         traffic: nl && nl.traffic ? nl.traffic() : null,
-        waitingFor: waitIds().map((id) => { const m = ((S.room && S.room.members) || []).find((x) => x.id === id); return m ? m.name + (id === S.you ? " (you)" : "") : id; }),
+        waitingFor: waitIds().map((id) => id + (id === S.you ? " (you)" : "")),
         transport: viaNostr() ? "nostr" : S.session ? "server" : null, cantOpen: cantOpen ? cantOpen.key : null, hostingNostr: !!(nl && nl.hosting()), relays: nl ? nl.relays() : null,
         mode: S.room && S.room.mode, rules: S.room && { pauseWhen: S.room.pauseWhen, wait: S.room.wait, maxDiff: S.room.maxDiff, catchupAt: S.room.catchupAt, aheadAt: S.room.aheadAt, rememberHost: S.room.rememberHost },
         away: awayInfo(), hostLocked: hostLocked(), roomKey: S.room && S.room.media && S.room.media.key, roomTitle: S.room && S.room.media && S.room.media.title, myKey: curKey,

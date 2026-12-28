@@ -98,7 +98,7 @@
             break;
         }
         if (found && found.name) {
-            if (found.name !== nameSeen.name) note("profile name seen in Stremio's menu:", found.name, "(" + found.spot + ")");
+            if (found.name !== nameSeen.name) note("found your profile name in Stremio's menu (" + found.spot + ")");
             Object.assign(nameSeen, found, { at: Date.now(), skipped });
             return found.name;
         }

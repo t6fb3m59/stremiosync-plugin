@@ -444,6 +444,10 @@
             },
         };
     }
+    // what makes any of the measurements below useless
+    const spoiledBy = (p, v, now, limit) => p.v !== v ? "the player was replaced" : seekingOf(v) ? "it was skipping" : loadingAt >= p.t0 ? "it was loading" : now - p.t0 > limit ? "it never settled" : "";
+    const oddTime = (ms) => ms < 0 ? "the player reported an old position" : "it took " + Math.round(ms) + " ms";
+    const notMeasured = (what, why) => note("this " + what + " wasn't measured: " + why);
     // how late this player starts moving after it's told to play: starts are sent that much early
     const startLags = learned("stremiosync-start-lag");
     let startProbe = null;
@@ -458,7 +462,8 @@
         if (!p) return;
         // the mpv bridge says it plays a moment after it's told to
         if (v.paused && now - p.t0 < 1000) return;
-        if (p.v !== v || v.paused || seekingOf(v) || loadingAt >= p.t0 || nudged || now - p.t0 > 5000) { startProbe = null; return; }
+        const spoiled = spoiledBy(p, v, now, 5000) || (v.paused ? "it paused" : nudged ? "it was catching up" : "");
+        if (spoiled) { startProbe = null; notMeasured("start", spoiled); return; }
         if (now - p.t0 < 1000 || readyOf(v) < 3) return;
         startProbe = null;
         // any jump since (a stall, a seek, a hiccup) spoils it; the first move is the start itself (the web player
@@ -467,11 +472,11 @@
         let started = false;
         for (let i = 1; i < pts.length; i++) {
             const moved = pts[i].p - pts[i - 1].p, span = pts[i].t - pts[i - 1].t;
-            if (!pts[i].ok || moved < -0.02 || (started && moved > span / 1000 * r * 1.05 + 0.03)) return;
+            if (!pts[i].ok || moved < -0.02 || (started && moved > span / 1000 * r * 1.05 + 0.03)) { notMeasured("start", "it jumped"); return; }
             if (moved > 0) started = true;
         }
         const raw = (now - p.t0) - (posOf(v) - p.p0) / r * 1000;
-        if (!(raw > -50 && raw < 1000)) return;
+        if (!(raw > -50 && raw < 1000)) { notMeasured("start", oddTime(raw)); return; }
         // under 0 is measurement noise
         const lag = Math.max(0, raw), k = p.k;
         startLags.add(k, lag);
@@ -486,7 +491,8 @@
     function checkStopLag(v, now) {
         const p = stopProbe;
         if (!p) return;
-        if (p.v !== v || seekingOf(v) || loadingAt >= p.t0 || now - p.t0 > 3000) { stopProbe = null; return; }
+        const spoiled = spoiledBy(p, v, now, 3000);
+        if (spoiled) { stopProbe = null; notMeasured("stop", spoiled); return; }
         if (!v.paused) return;
         // stopped once two frames 150 ms apart show the same position
         const pts = trail.filter((x) => x.v === v && x.t >= p.t0).concat([frameNow(v, now)]);
@@ -494,7 +500,7 @@
         if (!prev || Math.abs(last.p - prev.p) > 0.005) return;
         stopProbe = null;
         const raw = (last.p - p.p0) / p.r * 1000;
-        if (!(raw > -20 && raw < 1000)) return;
+        if (!(raw > -20 && raw < 1000)) { notMeasured("stop", oddTime(raw)); return; }
         const lag = Math.max(0, raw);
         stopLags.add(lagKind(v), lag);
         const next = stopLagOf(v);
@@ -562,11 +568,12 @@
         const p = lagProbe;
         if (!p) return;
         // loading at any moment since makes it how long the player loaded, not how late it changed speed
-        if (p.v !== v || v.paused || seekingOf(v) || readyOf(v) < 3 || loadingAt >= p.t0 || nudged || Math.abs(realRate(v) - p.to) > 0.001) { lagProbe = null; return; }
+        const spoiled = spoiledBy(p, v, now, Infinity) || (v.paused ? "it paused" : readyOf(v) < 3 ? "it was loading" : nudged ? "it was catching up" : Math.abs(realRate(v) - p.to) > 0.001 ? "the speed changed again" : "");
+        if (spoiled) { lagProbe = null; notMeasured("speed change", spoiled); return; }
         if (now - p.t0 < 1000) return;
         lagProbe = null;
         const raw = ((posOf(v) - p.p0) - (now - p.t0) / 1000 * p.to) / (p.from - p.to) * 1000;
-        if (!(raw > -50 && raw < 1000)) return;
+        if (!(raw > -50 && raw < 1000)) { notMeasured("speed change", oddTime(raw)); return; }
         // the first measurement replaces the starting value
         const lag = Math.max(0, raw);
         rateLags.add(lagKind(v), lag);
