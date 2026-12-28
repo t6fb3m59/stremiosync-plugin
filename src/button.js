@@ -63,7 +63,7 @@
             syncDock();
         }
         // on narrow screens Stremio hides its own buttons here, and ours looks just like them
-        if (getComputedStyle(dock).display === "none") dock.style.cssText += "display:flex;align-items:center;justify-content:center;flex:none;width:2.5rem;height:3rem;margin:0 -.25rem 0 .5rem";
+        if (getComputedStyle(dock).display === "none") dock.style.cssText += "display:flex;align-items:center;justify-content:center;flex:none;width:3rem;height:3rem;margin:0 -1rem 0 .75rem";
     }
     const anchor = () => (dock && dock.isConnected ? dock : pill);
 
