@@ -74,7 +74,7 @@
 .panel.side.opening{animation:sidein 300ms cubic-bezier(0,0,.2,1)}
 .panel.side.closing{animation:sideout 200ms cubic-bezier(.32,0,.67,0) forwards}
 /* a phone held upright: a sheet at the bottom */
-.panel.sheet{left:0;right:0;bottom:0;top:auto;width:100%;max-height:calc(100vh - 56px);border-radius:28px 28px 0 0;padding:0 24px 24px;box-shadow:none;backdrop-filter:none;overscroll-behavior:contain}
+.panel.sheet{left:0;right:0;bottom:0;top:auto;width:100%;max-height:calc(100vh - 56px);border-radius:2rem 2rem 0 0;padding:0 24px 24px;box-shadow:none;backdrop-filter:none;overscroll-behavior:contain}
 .panel.sheet.opening{animation:sheetin 250ms cubic-bezier(0,0,.2,1)}
 .panel.sheet.closing{animation:sheetout 200ms cubic-bezier(.32,0,.67,0) forwards}
 .panel.side::-webkit-scrollbar,.panel.sheet::-webkit-scrollbar{width:0}
@@ -98,6 +98,8 @@
 .hd h3{margin:0;font-size:16px;font-weight:700;flex:1;letter-spacing:.2px}
 .x{background:none;border:0;color:var(--ss-dim);font-size:18px;cursor:pointer;line-height:1;padding:4px 6px;border-radius:8px;transition:background-color var(--ss-ease),color var(--ss-ease)}
 .x.close{display:none}.panel.side .x.close{display:grid;place-items:center;color:var(--ss-fg);margin-right:-10px}.x.close .ic{width:22px;height:22px}
+/* a mouse can't swipe the sheet away */
+@media (hover:hover){.panel.sheet .x.close{display:grid;place-items:center;color:var(--ss-fg)}}
 .panel.side .hd,.panel.sheet .hd{position:sticky;top:0;z-index:1;background:var(--ss-modal);margin:0}
 .panel.side .hd{min-height:52px}.panel.side .hd h3{font-size:17px}
 .panel.sheet .hd{min-height:76px;padding-top:24px}.panel.sheet .hd h3{font-size:20px}

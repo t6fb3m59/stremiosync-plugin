@@ -150,15 +150,18 @@
         y = Math.max(8, Math.min(window.innerHeight - h - 8, y));
         pill.style.left = x + "px"; pill.style.top = y + "px";
     }
-    const lowScreen = () => window.innerHeight <= 500 && window.innerWidth > window.innerHeight;
-    const onTouch = () => !!window.matchMedia && matchMedia("(hover: none)").matches;
+    // where Stremio itself switches to its phone layouts: on its side, and upright
+    const media = (q) => !!window.matchMedia && matchMedia(q).matches;
+    const phoneSide = () => media("(max-width: 1000px) and (max-height: 500px) and (orientation: landscape)");
+    const phoneUpright = () => media("(max-width: 640px)");
+    const onTouch = () => media("(hover: none)");
     const inPlayerDock = () => !!(dock && dock.isConnected && dock.dataset.kind === "player");
     function placePanel() {
         if (!S.open) return;
         const player = inPlayerDock();
         panel.classList.toggle("inplayer", player);
-        const side = onTouch() && lowScreen();
-        const sheet = !side && onTouch() && window.innerWidth <= 640;
+        const side = phoneSide();
+        const sheet = !side && phoneUpright();
         panel.classList.toggle("side", side);
         panel.classList.toggle("sheet", sheet);
         if (!panel.hidden) scrim.hidden = !(sheet || side && !player);
