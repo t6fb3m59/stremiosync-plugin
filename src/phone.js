@@ -1,6 +1,6 @@
     // --- the panel on a phone: the same room, made for touch. A small desktop window keeps its own contents
     const onMobile = () => !!window.StremioEnhancedAPI && window.StremioEnhancedAPI.platform === "android";
-    const phone = () => onMobile() && (phoneSide() || phoneUpright());
+    const phone = () => onMobile() && (phoneSide() || phoneUpright()) || onTv();
     const PHONE_ICON = {
         share: svg(`<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.5M8.2 13.2l7.6 4.5"/>`),
         copy: svg(`<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/>`),
@@ -33,6 +33,12 @@
 `;
     const face = (id, name, avatar) => `<span class="av" style="background:${colorFor(id)}33;color:${colorFor(id)}">${esc((name || "?")[0].toUpperCase())}<img src="${esc(pictureFor(avatar))}" alt=""></span>`;
 
+    const nameRow = () => `
+          <div class="me">
+            <button class="row" id="nameRow" data-a="editname" title="Change your name">${face("me", settings.name, myAvatar())}<span class="tx"><b id="nameNow">${esc(settings.name)}</b><small>The name others see</small></span>${PHONE_ICON.edit}</button>
+            <div class="field" id="nameEdit" hidden><input id="name" maxlength="24" value="${esc(settings.name)}" aria-label="Your name" autocomplete="off" enterkeyhint="done"><button class="btn ghost" data-a="namedone">Done</button></div>
+          </div>`;
+
     function phoneIdle() {
         const masked = settings.hideCode ? ' class="masked"' : "";
         return header("Watch Together") + `
@@ -43,11 +49,7 @@
           <div id="err"></div>
           <button class="quiet" data-a="showcode">Use a room code</button>
           <div class="field" id="codeRow"${S.codeOpen ? "" : " hidden"}><input id="code" maxlength="24" value="${settings.hideCode ? "" : esc(S.lastCode)}" placeholder="ABCD-EFGH-JKMN-PQRS" aria-label="Room code" spellcheck="false" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase"${masked}><button class="btn ghost" data-a="join">Join</button></div>
-          ${(settings.server || "").trim() ? whereNote() : ""}
-          <div class="me">
-            <button class="row" id="nameRow" data-a="editname" title="Change your name">${face("me", settings.name, myAvatar())}<span class="tx"><b id="nameNow">${esc(settings.name)}</b><small>The name others see</small></span>${PHONE_ICON.edit}</button>
-            <div class="field" id="nameEdit" hidden><input id="name" maxlength="24" value="${esc(settings.name)}" aria-label="Your name" autocomplete="off" enterkeyhint="done"><button class="btn ghost" data-a="namedone">Done</button></div>
-          </div>`;
+          ${(settings.server || "").trim() ? whereNote() : ""}` + nameRow();
     }
     const phoneRoom = () => header("Watch Together") + `
           <div id="conn"></div>
@@ -99,6 +101,6 @@
         const row = root.getElementById("nameRow"), edit = root.getElementById("nameEdit"), box = root.getElementById("name");
         if (!row) return;
         row.hidden = on; row.style.display = on ? "none" : ""; edit.hidden = !on;
-        if (on) { box.focus(); box.select(); } else root.getElementById("nameNow").textContent = settings.name;
+        if (on) { box.focus(); box.select(); } else { root.getElementById("nameNow").textContent = settings.name; if (onTv()) tvFocus(row); }
         placePanel();
     }

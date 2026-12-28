@@ -22,7 +22,7 @@
         el.id = "stremiosync-dock";
         el.dataset.kind = t.kind;
         el.setAttribute("role", "button");
-        el.tabIndex = -1;
+        el.tabIndex = onTv() ? 0 : -1;
         const iconEl = t.sample && t.sample.querySelector("svg");
         const iconCls = iconEl ? iconEl.getAttribute("class") || "" : "";
         if (t.sample) el.className = t.sample.className.split(/\s+/).filter((c) => c && !/^(disabled|active|selected|open)$/.test(c)).join(" ");
@@ -82,13 +82,14 @@
         root = host.attachShadow({ mode: "open" });
         // Stremio plays at 2x while a mouse button is held anywhere outside its control bar
         host.addEventListener("mousedown", (e) => e.stopPropagation());
-        root.innerHTML = `<style>${CSS}${PHONE_CSS}</style><div class="pill" id="pill" hidden><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="scrim" id="scrim" hidden></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
+        root.innerHTML = `<style>${CSS}${PHONE_CSS}${TV_CSS}</style><div class="pill" id="pill" hidden><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="scrim" id="scrim" hidden></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
         pill = root.getElementById("pill");
         panel = root.getElementById("panel");
         panel.addEventListener("animationend", (e) => { if (e.target === panel) panel.classList.remove("opening"); });
         scrim = root.getElementById("scrim");
         scrim.addEventListener("click", () => { if (S.open) toggle(); });
         swipeToClose();
+        startTv();
         toasts = root.getElementById("toasts");
         placePill();
         makeDraggable();
@@ -174,11 +175,12 @@
         if (!S.open) return;
         const player = inPlayerDock();
         panel.classList.toggle("inplayer", player);
-        const side = phoneSide();
+        const side = phoneSide() || onTv();
         const sheet = !side && phoneUpright();
         panel.classList.toggle("side", side);
         panel.classList.toggle("sheet", sheet);
         panel.classList.toggle("ph", phone());
+        panel.classList.toggle("tv", onTv());
         if (!panel.hidden) scrim.hidden = !(sheet || side && !player);
         if (side || sheet) { ["left", "right", "top", "bottom"].forEach((k) => { panel.style[k] = ""; }); return; }
         if (player) {
@@ -251,8 +253,9 @@
             panel.classList.add("closing"); scrim.classList.add("closing");
             setTimeout(() => { if (mine === panelAnim && !S.open) { panel.hidden = scrim.hidden = true; panel.classList.remove("closing"); } }, slides ? 200 : 100);
         } else panel.hidden = scrim.hidden = true;
-        if (S.open && phone()) { S.codeOpen = S.pasteByHand = false; S.openMem = null; }   // starts simple again
+        if (S.open && phone()) { S.codeOpen = S.pasteByHand = S.codeShown = false; S.openMem = null; }   // starts simple again
         lastView = ""; render(); placePanel();
+        if (onTv()) { if (S.open) { tvLast = ""; tvKeep(); } else if (dock) dock.focus(); }
         note("panel", S.open ? "opened" : "closed", "(" + (dock && dock.isConnected ? "docked in " + dock.dataset.kind : "floating") + ", " + view() + ")");
     }
 
@@ -342,5 +345,6 @@
         }
         updateDynamic(v);
         placePanel();
+        tvKeep();
     }
 

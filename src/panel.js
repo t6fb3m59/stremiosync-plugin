@@ -32,7 +32,7 @@
               <button class="btn ghost" data-a="leave">Cancel</button>`;
         } else if (v.startsWith("idle")) {
             const join = settings.tab === "join";
-            panel.innerHTML = phone() ? phoneIdle() : header("Watch Together") + `
+            panel.innerHTML = onTv() ? tvIdle() : phone() ? phoneIdle() : header("Watch Together") + `
               <label>Your name</label><input id="name" maxlength="24" value="${esc(settings.name)}">
               <div class="seg" style="margin-top:18px"><button data-tab="join" class="${join ? "on" : ""}">Join</button><button data-tab="create" class="${join ? "" : "on"}">Create</button></div>
               ${join ? `
@@ -181,8 +181,8 @@
         const small = phone();
         S.inviteText = text;
         if (small) {
-            setHTML(root.getElementById("share"), phoneShare(text));
-            setHTML(root.getElementById("codeLine"), `<div class="code-line"><span>Room code</span><span class="code">${settings.hideCode ? "Hidden" : esc(Nostr.showCode(code))}</span></div>`);
+            setHTML(root.getElementById("share"), onTv() ? tvCode(code) : phoneShare(text));
+            if (!onTv()) setHTML(root.getElementById("codeLine"), `<div class="code-line"><span>Room code</span><span class="code">${settings.hideCode ? "Hidden" : esc(Nostr.showCode(code))}</span></div>`);
         } else setHTML(root.getElementById("share"), `<div class="card invite">
             <div class="invite-acts"><button class="btn" data-copy="${esc(text)}">${copyLabel(text, "Copy invite")}</button><button class="btn danger" data-a="leave">Leave</button></div>
             <div class="code-line"><span>Room code</span>${settings.hideCode ? `<span class="code hid" role="img" aria-label="Room code hidden" title="Hidden. Copy invite still works."><span aria-hidden="true">${decoyCode()}</span></span>` : `<span class="code">${esc(Nostr.showCode(code))}</span>`}</div></div>`);
@@ -331,6 +331,7 @@
                 break;
             }
             case "share": navigator.share({ text: S.inviteText }).catch((err) => { if (err.name !== "AbortError") copy(S.inviteText); }); break;
+            case "tvcode": S.codeShown = true; render(); break;
             case "editname": phoneEditName(true); break;
             case "namedone": phoneEditName(false); break;
             case "pasteinvite":
