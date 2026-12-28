@@ -63,7 +63,7 @@
             syncDock();
         }
         // on narrow screens Stremio hides its own buttons here, and ours looks just like them
-        if (getComputedStyle(dock).display === "none") dock.style.cssText += "display:flex;align-items:center;justify-content:center;flex:none;width:2.5rem;height:3rem;margin:0 -.5rem 0 0";
+        if (getComputedStyle(dock).display === "none") dock.style.cssText += "display:flex;align-items:center;justify-content:center;flex:none;width:2.5rem;height:3rem;margin:0 -.25rem 0 .5rem";
     }
     const anchor = () => (dock && dock.isConnected ? dock : pill);
 
@@ -75,10 +75,13 @@
         root = host.attachShadow({ mode: "open" });
         // Stremio plays at 2x while a mouse button is held anywhere outside its control bar
         host.addEventListener("mousedown", (e) => e.stopPropagation());
-        root.innerHTML = `<style>${CSS}</style><div class="pill" id="pill"><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
+        root.innerHTML = `<style>${CSS}</style><div class="pill" id="pill"><span class="dot" id="pdot"></span><span id="plabel">Watch together</span><span class="pace" id="ppace" hidden>0.0s</span></div><div class="scrim" id="scrim" hidden></div><div class="panel" id="panel" hidden></div><div class="toasts" id="toasts"></div><div class="wait" id="wait" role="status" aria-live="polite" hidden></div><div class="cover" id="cover" hidden><div class="cover-card" role="status" aria-live="polite"><div class="cover-spin" aria-hidden="true"></div><div class="cover-title"></div><div class="cover-sub"></div><button class="btn ghost" data-a="showsources">Show sources</button></div></div>`;
         pill = root.getElementById("pill");
         panel = root.getElementById("panel");
         panel.addEventListener("animationend", (e) => { if (e.target === panel) panel.classList.remove("opening"); });
+        scrim = root.getElementById("scrim");
+        scrim.addEventListener("click", () => { if (S.open) toggle(); });
+        swipeToClose();
         toasts = root.getElementById("toasts");
         placePill();
         makeDraggable();
@@ -154,9 +157,12 @@
         if (!S.open) return;
         const player = inPlayerDock();
         panel.classList.toggle("inplayer", player);
-        const side = player && lowScreen();
+        const side = onTouch() && lowScreen();
+        const sheet = !side && onTouch() && window.innerWidth <= 640;
         panel.classList.toggle("side", side);
-        if (side) { ["left", "right", "top", "bottom"].forEach((k) => { panel.style[k] = ""; }); return; }
+        panel.classList.toggle("sheet", sheet);
+        if (!panel.hidden) scrim.hidden = !(sheet || side && !player);
+        if (side || sheet) { ["left", "right", "top", "bottom"].forEach((k) => { panel.style[k] = ""; }); return; }
         if (player) {
             // at the height of Stremio's player menus, centred over our button
             const r = dock.getBoundingClientRect(), pw = panel.offsetWidth || 340;
@@ -188,18 +194,45 @@
         });
         pill.addEventListener("pointerup", () => { down = false; if (moved) save(); else toggle(); });
     }
+    // a bottom sheet follows the finger down, and closes when it's pulled far or fast enough
+    function swipeToClose() {
+        let y0 = null, t0 = 0, dy = 0;
+        panel.addEventListener("touchstart", (e) => {
+            y0 = panel.classList.contains("sheet") && panel.scrollTop <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null;
+            t0 = e.timeStamp; dy = 0;
+        }, { passive: true });
+        panel.addEventListener("touchmove", (e) => {
+            if (y0 === null) return;
+            const d = e.touches[0].clientY - y0;
+            if (!dy && d < 8) { if (d < -8) y0 = null; return; }   // scrolling the list, or just a tap
+            e.preventDefault();
+            dy = Math.max(1, d);
+            panel.style.transform = `translateY(${dy}px)`;
+        }, { passive: false });
+        const end = (e) => {
+            if (y0 === null || !dy) return;
+            y0 = null;
+            const close = e.type === "touchend" && (dy > panel.offsetHeight / 3 || dy / (e.timeStamp - t0) > 0.6);
+            const slide = panel.animate([{ transform: `translateY(${dy}px)` }, { transform: close ? "translateY(100%)" : "none" }], { duration: 150, easing: "ease-out" });
+            panel.style.transform = "";
+            if (close) { scrim.hidden = true; slide.onfinish = () => { if (S.open) toggle(true); }; }
+        };
+        panel.addEventListener("touchend", end);
+        panel.addEventListener("touchcancel", end);
+    }
     let panelAnim = 0;
-    function toggle() {
+    function toggle(gone) {   // gone: already swiped away
         pill.classList.remove("dim", "gone"); S.open = !S.open;
-        const quick = inPlayerDock(), mine = ++panelAnim;
-        panel.classList.remove("opening", "closing");
+        placePanel();   // which kind of panel it is, for how it moves
+        const slides = panel.classList.contains("sheet") || panel.classList.contains("side"), quick = inPlayerDock() && !slides, mine = ++panelAnim;
+        panel.classList.remove("opening", "closing"); scrim.classList.remove("closing");
         if (S.open) {
-            panel.hidden = false;
+            panel.hidden = false; placePanel();
             void panel.offsetWidth; panel.classList.toggle("quick", quick); panel.classList.add("opening");
-        } else if (quick && !panel.hidden) {
-            panel.classList.add("closing");
-            setTimeout(() => { if (mine === panelAnim && !S.open) { panel.hidden = true; panel.classList.remove("closing"); } }, 100);
-        } else panel.hidden = true;
+        } else if ((quick || slides) && !panel.hidden && gone !== true) {
+            panel.classList.add("closing"); scrim.classList.add("closing");
+            setTimeout(() => { if (mine === panelAnim && !S.open) { panel.hidden = scrim.hidden = true; panel.classList.remove("closing"); } }, slides ? 200 : 100);
+        } else panel.hidden = scrim.hidden = true;
         lastView = ""; render(); placePanel();
         note("panel", S.open ? "opened" : "closed", "(" + (dock && dock.isConnected ? "docked in " + dock.dataset.kind : "floating") + ", " + view() + ")");
     }

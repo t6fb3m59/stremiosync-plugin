@@ -24,7 +24,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
 - **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone, only the host or nobody to load, remember the host, a maximum time difference, how far behind or ahead a player may be before its speed brings it back, a room size, and limits against floods.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.
-- **Fits small screens:** the room menu fits a small window and works by touch.
+- **Fits small screens:** the room menu becomes a sheet at the bottom, and in the player one on the right like Stremio's own. Everyone shares the same rooms, whatever the device.
 - **Resilient:** automatic reconnects, rooms that survive short outages, and relays that limit how often you send are worked around rather than dropped.
 - **Tight sync:** everyone's player starts and stops at the same moment, within milliseconds of each other, and small gaps close with a little speed, never by skipping. [How it works](docs/how-it-works.md) has the details.
 

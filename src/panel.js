@@ -1,7 +1,7 @@
     // --- panel views
     const header = (title) => `<div class="hd"><h3>${title}</h3>`
         + (prefsInPanel && !S.prefsOpen ? `<button class="x" data-a="prefs" title="Settings">⚙</button>` : "")
-        + `</div>`;
+        + `<button class="x close" data-a="close" title="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>`;
     function whereText() {
         const raw = (settings.server || "").trim();
         if (!raw) return "Rooms go through public Nostr relays, end-to-end encrypted.";
@@ -283,6 +283,7 @@
         };
         if (/^(create|join|joininvite)$/.test(t.dataset.a || "")) S.pressed = t.dataset.a;
         switch (t.dataset.a) {
+            case "close": toggle(); break;
             case "prefs": S.prefsOpen = true; lastView = ""; render(); break;
             case "prefsdone": S.prefsOpen = false; lastView = ""; render(); break;
             case "showcode": {

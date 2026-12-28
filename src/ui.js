@@ -69,8 +69,21 @@
 .panel{position:fixed;z-index:2147483001;width:min(340px,calc(100vw - 20px));max-height:min(620px,calc(100vh - 24px));overflow:auto;border-radius:var(--ss-radius);padding:20px 20px 18px;
  background:var(--ss-modal);color:var(--ss-fg);font-size:13.5px;line-height:1.4;box-shadow:var(--ss-glow)}
 .panel.inplayer{max-height:calc(100vh - 13rem);box-shadow:0 0 2.7rem var(--drop-shadow-color,rgba(0,0,0,.5));backdrop-filter:blur(15px)}
-/* a wide but low screen, like a phone on its side: a sheet at the edge, as tall as the screen */
-.panel.side{top:0;right:0;bottom:0;left:auto;max-height:none;border-radius:var(--ss-radius) 0 0 var(--ss-radius);padding-right:calc(20px + var(--safe-area-inset-right,0px))}
+/* a phone on its side: the same sheet as Stremio's own player menus there */
+.panel.side{top:0;right:0;bottom:0;left:auto;width:min(361px,60vw);max-height:none;border-radius:1.5rem 0 0 1.5rem;padding:0 calc(1rem + var(--safe-area-inset-right,0px)) 1rem 1rem;box-shadow:none;backdrop-filter:none;overscroll-behavior:contain}
+.panel.side.opening{animation:sidein 300ms cubic-bezier(0,0,.2,1)}
+.panel.side.closing{animation:sideout 200ms cubic-bezier(.32,0,.67,0) forwards}
+/* a phone held upright: a sheet at the bottom */
+.panel.sheet{left:0;right:0;bottom:0;top:auto;width:100%;max-height:calc(100vh - 56px);border-radius:28px 28px 0 0;padding:0 24px 24px;box-shadow:none;backdrop-filter:none;overscroll-behavior:contain}
+.panel.sheet.opening{animation:sheetin 250ms cubic-bezier(0,0,.2,1)}
+.panel.sheet.closing{animation:sheetout 200ms cubic-bezier(.32,0,.67,0) forwards}
+.panel.side::-webkit-scrollbar,.panel.sheet::-webkit-scrollbar{width:0}
+.scrim{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.5);animation:coverin 200ms ease-out}
+.scrim.closing{animation:coverout 200ms ease-in forwards;pointer-events:none}
+@keyframes sidein{from{transform:translateX(100%)}}
+@keyframes sideout{to{transform:translateX(100%)}}
+@keyframes sheetin{from{transform:translateY(100%)}}
+@keyframes sheetout{to{transform:translateY(100%)}}
 .panel.ohide{opacity:0;transition:opacity 200ms}
 /* opens like Stremio's profile menu */
 .panel.opening{animation:rise 350ms ease-in-out}
@@ -84,6 +97,11 @@
 .hd{display:flex;align-items:center;gap:6px;margin-bottom:16px}
 .hd h3{margin:0;font-size:16px;font-weight:700;flex:1;letter-spacing:.2px}
 .x{background:none;border:0;color:var(--ss-dim);font-size:18px;cursor:pointer;line-height:1;padding:4px 6px;border-radius:8px;transition:background-color var(--ss-ease),color var(--ss-ease)}
+.x.close{display:none}.panel.side .x.close{display:grid;place-items:center;color:var(--ss-fg);margin-right:-10px}.x.close .ic{width:22px;height:22px}
+.panel.side .hd,.panel.sheet .hd{position:sticky;top:0;z-index:1;background:var(--ss-modal);margin:0}
+.panel.side .hd{min-height:52px}.panel.side .hd h3{font-size:17px}
+.panel.sheet .hd{min-height:76px;padding-top:24px}.panel.sheet .hd h3{font-size:20px}
+.panel.sheet .hd::before{content:"";position:absolute;top:12px;left:calc(50% - 16px);width:32px;height:4px;border-radius:2px;background:var(--ss-faint)}
 .x:hover{color:var(--ss-fg);background:var(--ss-surface)}
 label{display:block;font-size:11px;font-weight:600;color:var(--ss-dim);margin:16px 0 7px;text-transform:uppercase;letter-spacing:.6px}
 input,select{width:100%;height:40px;border-radius:var(--ss-radius);border:1px solid var(--ss-line);background:var(--ss-surface);color:var(--ss-fg);padding:0 12px;font-size:13.5px;outline:none;transition:border-color var(--ss-ease)}
@@ -129,11 +147,6 @@ select option{background:var(--ss-modal)}
 .tag{font-size:12px;color:var(--ss-dim);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;cursor:default}.tag .ic{width:16px;height:16px}.tag.wait{color:var(--ss-notice)}
 .mk{display:none;height:28px;padding:0 11px;border-radius:calc(var(--ss-radius) - 3px);border:1px solid color-mix(in srgb,var(--ss-notice) 50%,transparent);background:color-mix(in srgb,var(--ss-notice) 8%,transparent);color:var(--ss-notice);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;transition:background-color var(--ss-ease),color var(--ss-ease)}
 .mem.can:hover .mk{display:block;order:-1}.mk:hover{background:var(--ss-notice);color:var(--ss-notice-fg)}
-/* touch: nothing waits for a hover, and everything is big enough for a finger */
-@media (hover:none){.mem.can .mk{display:block;order:-1;height:36px}.mk:hover{background:color-mix(in srgb,var(--ss-notice) 8%,transparent);color:var(--ss-notice)}
- .mem{min-height:44px}.tag{min-width:36px;min-height:36px;justify-content:flex-end}.x{min-width:44px;min-height:44px}.linkbtn{min-height:40px}
- input,select{height:44px;font-size:16px}.copy,.seg button,.rule-seg button{height:44px}.btn{height:46px}
- .tg{margin:6px 0}.tg::before{content:"";position:absolute;inset:-12px -6px}}
 .tg{width:36px;height:21px;border-radius:11px;background:var(--ss-line);position:relative;cursor:pointer;border:0;flex:none;transition:background-color var(--ss-ease)}
 .tg::after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--ss-fg);transition:left var(--ss-ease)}
 .tg.on{background:var(--ss-accent)}.tg.on::after{left:18px;background:var(--ss-accent-fg)}
@@ -155,7 +168,7 @@ ${SERVERS_CSS}
 .cover-card .btn{width:auto;padding:0 18px;height:36px;margin-top:6px;font-size:13px}
 .cover-spin{width:34px;height:34px;border-radius:50%;border:3px solid var(--ss-line);border-top-color:var(--ss-accent);animation:spin 900ms linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.cover,.cover.leaving,.cover.leaving .cover-card{animation:none}.cover .cover-card,.panel.opening:not(.quick),.panel.swap:not(.quick)>*{animation-name:rise-still}.cover-spin{animation-duration:3s}}
+@media (prefers-reduced-motion:reduce){.panel.sheet,.panel.side,.scrim{animation:none!important}.cover,.cover.leaving,.cover.leaving .cover-card{animation:none}.cover .cover-card,.panel.opening:not(.quick),.panel.swap:not(.quick)>*{animation-name:rise-still}.cover-spin{animation-duration:3s}}
 .wait{position:fixed;left:50%;top:58%;transform:translate(-50%,-50%);z-index:2147483001;width:min(340px,calc(100vw - 32px));box-sizing:border-box;
  display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 20px 16px;border-radius:var(--ss-radius);overflow:hidden;text-align:center;
  background:color-mix(in srgb,var(--ss-modal) 82%,transparent);backdrop-filter:blur(15px);-webkit-backdrop-filter:blur(15px);color:var(--ss-fg);
@@ -190,13 +203,27 @@ ${SERVERS_CSS}
 .wait-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--ss-line)}
 .wait-bar i{display:block;height:100%;background:var(--ss-accent);transform-origin:left;transition:transform 300ms linear}
 @media (prefers-reduced-motion:reduce){.wait,.wait.leaving,.wait.pulse{animation:none}.wp .av{animation:none}.wait-bar i{transition:none}.wp.done{animation:none;display:none}}
+.panel.sheet~.toasts{bottom:auto;top:24px}.panel.side:not([hidden])~.toasts{left:calc((100vw - min(361px,60vw))/2)}
 .toasts{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);z-index:2147483002;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
 .toast{background:var(--ss-modal);color:var(--ss-fg);padding:10px 16px;border-radius:var(--ss-radius);font-size:12.5px;font-weight:600;box-shadow:var(--ss-glow);backdrop-filter:blur(10px)}
 .sec{font-size:11px;font-weight:700;color:var(--ss-faint);text-transform:uppercase;letter-spacing:.7px;margin:22px 0 8px}
 .banner{margin-top:14px;padding:10px 12px;border-radius:var(--ss-radius);font-size:12px;background:color-mix(in srgb,var(--ss-warning) 12%,transparent);color:color-mix(in srgb,var(--ss-warning) 70%,var(--ss-fg))}
 .err-box{background:color-mix(in srgb,var(--ss-danger) 14%,transparent);color:color-mix(in srgb,var(--ss-danger) 50%,var(--ss-fg))}
+/* touch: nothing waits for a hover, and everything is big enough for a finger */
+@media (hover:none){.mem.can .mk{display:block;order:-1;height:40px;padding:0 16px;border-radius:20px;font-size:13px}.mk:hover{background:color-mix(in srgb,var(--ss-notice) 8%,transparent);color:var(--ss-notice)}
+ .mem{min-height:56px;gap:16px}.av{width:40px;height:40px;font-size:16px}.mem .nm{font-size:15px}.you{font-size:13px}
+ .tag{min-width:40px;min-height:40px;font-size:13px;justify-content:flex-end}.tag .ic{width:20px;height:20px}.x{min-width:48px;min-height:48px}.linkbtn{min-height:48px;font-size:14px;margin-top:8px}
+ input,select{height:52px;font-size:16px;padding:0 16px;border-radius:14px}label,.sec{font-size:14px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--ss-dim)}
+ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%);background-size:6px 6px;background-position:calc(100% - 24px) 24px,calc(100% - 18px) 24px;background-repeat:no-repeat}
+ .seg{border-radius:26px;padding:4px}.seg button,.rule-seg button{height:44px;font-size:15px;border-radius:22px}.seg button.on{background:var(--ss-line)}
+ .btn{height:52px;font-size:16px;border-radius:26px}.copy{height:52px;padding:0 20px;font-size:15px;border-radius:26px}
+ .note,.muted{font-size:14px}.rule-label,.rule{font-size:15px}.now{font-size:17px}.code-line{font-size:13px}.card{border-radius:20px;padding:16px}
+ .panel.side input,.panel.side select,.panel.side .copy,.panel.side .btn{height:46px}.panel.side select{background-position:calc(100% - 24px) 21px,calc(100% - 18px) 21px}
+ .panel.side .seg{padding:3px;margin-top:12px!important}.panel.side .seg button{height:40px}
+ .panel.side label{margin:10px 0 5px}.panel.side .btn{margin-top:12px}.panel.side .invite .btn{margin-top:0}.panel.side .note{font-size:13px;margin-top:8px;line-height:1.35}.panel.side .linkbtn{margin-top:0}.panel.side .sec{margin-top:16px}
+ .tg{margin:6px 0}.tg::before{content:"";position:absolute;inset:-12px -6px}}
 `;
-    let root, pill, panel, toasts, uiBuilt = false, lastView = "";
+    let root, pill, panel, scrim, toasts, uiBuilt = false, lastView = "";
     const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const COLORS = ["#7b5bf5", "#3ddc84", "#ff6b9a", "#4cc9f0", "#b388ff", "#2ec4b6", "#a3e635", "#f472b6"]; // no yellow: it marks the host
     const colorFor = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) | 0; return COLORS[Math.abs(h) % COLORS.length]; };
