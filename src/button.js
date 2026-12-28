@@ -164,7 +164,7 @@
         const sheet = !side && phoneUpright();
         panel.classList.toggle("side", side);
         panel.classList.toggle("sheet", sheet);
-        panel.classList.toggle("ph", side || sheet);
+        panel.classList.toggle("ph", phone());
         if (!panel.hidden) scrim.hidden = !(sheet || side && !player);
         if (side || sheet) { ["left", "right", "top", "bottom"].forEach((k) => { panel.style[k] = ""; }); return; }
         if (player) {
