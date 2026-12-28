@@ -228,9 +228,9 @@
     const reported = new WeakMap();
     function noteReport(v) {
         try {
-            // a start counts from when it's first seen moving, not from the pause
-            const t = v.currentTime || 0, r = reported.get(v), moving = !v.paused && !seekingOf(v) && readyOf(v) >= 3;
-            if (!r || t !== r.t || r.moving !== moving) reported.set(v, { t, at: performance.now(), moving });
+            // a start counts from the first new position: told to play, the player takes a moment to move
+            const t = v.currentTime || 0, r = reported.get(v), going = !v.paused && !seekingOf(v) && readyOf(v) >= 3;
+            if (!r || t !== r.t || (r.moving && !going)) reported.set(v, { t, at: performance.now(), moving: going });
         } catch (e) { /* ignore */ }
     }
     // Stremio Enhanced's mpv bridge reports its position in steps, and not at all once paused: ask mpv itself
@@ -456,6 +456,8 @@
     function checkStartLag(v, now) {
         const p = startProbe;
         if (!p) return;
+        // the mpv bridge says it plays a moment after it's told to
+        if (v.paused && now - p.t0 < 1000) return;
         if (p.v !== v || v.paused || seekingOf(v) || loadingAt >= p.t0 || nudged || now - p.t0 > 5000) { startProbe = null; return; }
         if (now - p.t0 < 1000 || readyOf(v) < 3) return;
         startProbe = null;
