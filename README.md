@@ -16,6 +16,8 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 
 > Not affiliated with Stremio or Stremio Enhanced.
 
+> **Phones, tablets and Android TV:** early support, through [Stremio Enhanced Android](https://github.com/t6fb3m59/stremio-enhanced-android), an unofficial port of Stremio Enhanced. Everyone joins the same rooms, on Android or a computer.
+
 ## Features
 
 - **No accounts, nothing to host:** rooms run through public Nostr relays (or your own), end-to-end encrypted with the room code. If the host leaves, the room moves to someone else, or waits for them if it remembers its host.
@@ -24,7 +26,7 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 - **Your gap at a glance:** a number next to the room button shows how far you are from the room. Click it to jump to the room; hold it to catch up while you hold it.
 - **Room rules:** control for everyone or only the host, pause when someone drops out, wait for everyone, only the host or nobody to load, remember the host, a maximum time difference, how far behind or ahead a player may be before its speed brings it back, a room size, and limits against floods.
 - **Fits into Stremio:** a button in the top bar and the player's controls, with menus that look and move like Stremio's own. Preferences live on Stremio Enhanced's plugin settings page.
-- **Fits small screens:** at the sizes where Stremio changes its own layout, the room menu becomes a sheet at the bottom, and in the player one on the right like Stremio's own. Everyone shares the same rooms, whatever the device.
+- **Fits small screens:** at the sizes where Stremio changes its own layout, the room menu becomes a sheet at the bottom, and in the player one on the right like Stremio's own.
 - **Resilient:** automatic reconnects, rooms that survive short outages, and relays that limit how often you send are worked around rather than dropped.
 - **Tight sync:** everyone's player starts and stops at the same moment, within milliseconds of each other, and small gaps close with a little speed, never by skipping. [How it works](docs/how-it-works.md) has the details.
 
@@ -33,6 +35,8 @@ No accounts and nothing to host: by default the host's Stremio runs the room, an
 1. Install [Stremio Enhanced](https://github.com/REVENGE977/stremio-enhanced/releases) and Stremio Service.
 2. Download `StremioSync.plugin.js` from the [latest release](https://github.com/t6fb3m59/stremiosync-plugin/releases/latest).
 3. In Stremio Enhanced's Settings, click **Open plugins folder**, drop the file in, switch the plugin on under Settings → Plugins, then restart Stremio.
+
+On Android, open Settings, Plugins (under Stremio Enhanced), press **Add from a file** and pick the downloaded file.
 
 ## Usage
 
