@@ -3,12 +3,12 @@
         { key: "pauseWhen", type: "select", label: "Room: Pause when someone drops out", def: "anyone",
             options: [{ label: "Anyone", value: "anyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. Pause everyone when someone who was watching leaves the video, closes Stremio, crashes or loses their connection. People who haven't started watching yet don't count." },
-        { key: "waitFor", type: "select", label: "Room: Wait for clients to load", def: "off",
+        { key: "waitFor", type: "select", label: "Room: Wait for clients to load", def: "everyone",
             options: [{ label: "Everyone", value: "everyone" }, { label: "Only the host", value: "host" }, { label: "Off", value: "off" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the room starts a title, jumps, or plays from a pause, it waits paused until those players have loaded that point, then starts them together. Everyone: every player, and anyone opening the title while it plays; whoever is still loading after 30 s is left to catch up. Only the host: just the host's player. Off: only a moment, for whoever pressed. Players that load later start where the room is." },
         { key: "rememberHost", type: "toggle", label: "Room: Remember the host", def: false,
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. When the host leaves or disconnects, nobody else becomes host. Where nobody else can control playback (rooms without a server, and rooms where only the host controls it), the room pauses until the host is back, and after 5 minutes it stops its video. The host gets the room back by joining again with the invite. WARNING: in rooms without a server, this is only secure if it was on before anyone else joined, and stayed on. Otherwise, while the host is away, someone who was in the room earlier can show people joining for the first time a room they run instead." },
-        { key: "maxDiff", type: "select", label: "Room: Max time difference", def: "0",
+        { key: "maxDiff", type: "select", label: "Room: Max time difference", def: "5",
             options: [{ label: "Off", value: "0" }, { label: "2 seconds", value: "2" }, { label: "5 seconds", value: "5" }, { label: "10 seconds", value: "10" }, { label: "30 seconds", value: "30" }],
             description: "The host's choice applies to everyone in the room; yours, to rooms you host. When someone falls further behind than this, everyone else pauses where they are while that person catches up (playing a little faster), then all continue together. Small gaps are caught up without pausing. Start now or play goes on without them until they're back within it." },
         { key: "catchupAt", type: "select", label: "Room: Catch up when behind by more than", def: "0.75",
@@ -80,7 +80,7 @@
     const myMaxDiff = () => { const n = Number(settings.maxDiff); return isFinite(n) && n > 0 ? n : 0; };
     const myCatchupAt = () => { const n = Number(settings.catchupAt); return isFinite(n) && n > 0 ? n : 0.75; };
     const myAheadAt = () => { const n = Number(settings.aheadAt); return isFinite(n) && n > 0 ? n : 0.25; };
-    const myWait = () => (/^(everyone|host|off)$/.test(settings.waitFor) ? settings.waitFor : "off");
+    const myWait = () => (/^(everyone|host|off)$/.test(settings.waitFor) ? settings.waitFor : "everyone");
     // "max": the largest a server takes; rooms without one stop at their own limit
     const mySize = () => { const n = Number(settings.roomSize); return Number.isInteger(n) && n >= 2 ? n : 10000; };
     // a new room's rules, all of them

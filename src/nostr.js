@@ -20,6 +20,11 @@
             relayPause: 2000, // doubles up to a minute
             resendFor: 20000,
             relaySilent: 5000,
+            // no relay left: the network is down. A fresh attempt this often, at first and later on, and for how long
+            redial: 300, redialLater: 1500, hurry: 20000, hurryFor: 120000,
+            brief: 900, patient: 8000, // how long one may hang: all but one are brief, so slow networks get through too
+            probe: 600, // after sleep, a relay has this long to show its connection survived
+            unanswered: 3000, // a relay that says nothing to what we send for this long: its connection may be dead
             beat: 2000,
             maxLead: 500, maxRateLead: 500, startMargin: 30, defaultDelay: 60, // same as the server
             holdMax: 30000, skipHold: 500, // skipHold: in a room that doesn't wait, a play starts this long after whoever pressed has loaded
@@ -112,14 +117,15 @@
         // --- relay pool
         function pool(urls, topic, onEvent, onCount, onAccepted) {
             // rate-limited relays are skipped with backoff; repeated hard refusals drop them
-            const relays = urls.map((url) => ({ url, ws: null, up: false, wait: 1000, rejects: 0, dead: false, timer: null, pauseUntil: 0, pauseMs: T.relayPause, log: [] }));
+            const relays = urls.map((url) => ({ url, ws: null, up: false, wait: 1000, dialed: 0, patience: 0, heard: 0, asked: 0, spared: 0, sub: null, rejects: 0, dead: false, timer: null, pauseUntil: 0, pauseMs: T.relayPause, log: [] }));
             const count = (r, what) => { const now = Date.now(); r.log.push([now, what]); while (r.log.length && now - r.log[0][0] > 60000) r.log.shift(); };
-            let closed = false, turn = 0;
+            let closed = false, turn = 0, lastUp = 0, subs = 0;
+            const hurried = () => !upCount() && Date.now() - lastUp < T.hurryFor;
             const upCount = () => relays.filter((r) => r.up).length;
             // room changes are resent until some relay accepts them; a newer one replaces an older one
             const pending = new Map();
             let resent = 0, lost = 0, unconfirmed = 0, limitedAt = 0;
-            const sendTo = (p, rs) => { for (const r of rs) { try { r.ws.send(p.s); count(r, "sent"); p.out.set(r.url, Date.now()); } catch (e) { /* closing */ } } };
+            const sendTo = (p, rs) => { for (const r of rs) { try { r.ws.send(p.s); r.asked ||= Date.now(); count(r, "sent"); p.out.set(r.url, Date.now()); } catch (e) { /* closing */ } } };
             const retry = setInterval(() => {
                 if (closed || !pending.size) return;
                 const now = Date.now();
@@ -137,18 +143,65 @@
                     if (to.length) { resent++; sendTo(p, to); }
                 }
             }, 250);
+            function subscribe(r) {
+                const before = r.sub;
+                r.sub = "ss" + (++subs);
+                r.ws.send(JSON.stringify(["REQ", r.sub, { kinds: [KIND], "#t": [topic], since: Math.floor(Date.now() / 1000) - T.maxAge }]));
+                if (before) r.ws.send(JSON.stringify(["CLOSE", before]));
+            }
+            // not left to onclose: on a dead network that takes seconds
+            function gone(r, ws) {
+                if (r.ws !== ws) return;
+                const was = r.up;
+                if (was) lastUp = Date.now();
+                r.up = false; r.ws = null;
+                // a new connection gets another chance at what this one never answered
+                for (const p of pending.values()) { p.out.delete(r.url); p.no.delete(r.url); }
+                if (was) onCount(upCount());
+                if (closed || r.dead) return;
+                // with no relay left, the round below dials
+                if (hurried() && !was) return;
+                r.timer = setTimeout(() => connect(r), was ? 20 : r.wait);
+                r.wait = Math.min(Math.max(r.wait * 2, 1000), 30000);
+            }
+            let dialedAt = 0, ranAt = 0;
+            const round = setInterval(() => {
+                if (closed) return;
+                const now = Date.now();
+                // we didn't run ourselves meanwhile: whatever was said is still to come
+                if (now - ranAt > 1500) for (const r of relays) r.asked = 0;
+                ranAt = now;
+                // some relays never answer: a new connection to one of those at most once a minute
+                for (const r of relays) if (r.up && r.asked && now - r.asked > T.unanswered && now > r.spared) { r.spared = now + 60000; drop(r); connect(r); }
+                if (!hurried()) return;
+                if (now - dialedAt < (now - lastUp < T.hurry ? T.redial : T.redialLater)) return;
+                const next = relays.filter((r) => !r.dead && now - r.dialed > (r.ws ? r.patience : 0)).sort((x, y) => x.dialed - y.dialed)[0];
+                if (!next) return;
+                const before = next.patience;
+                drop(next);
+                next.patience = before !== T.patient && !relays.some((r) => r.ws && r.patience === T.patient) ? T.patient : T.brief;
+                connect(next);
+            }, T.redial / 3);
+            function drop(r) { const ws = r.ws; if (!ws) return; gone(r, ws); try { ws.close(); } catch (e) { /* ignore */ } }
             function connect(r) {
+                clearTimeout(r.timer);
                 if (closed || r.dead) return;
                 let ws;
                 try { ws = new WebSocket(r.url); } catch (e) { r.dead = true; return; }
-                r.ws = ws;
+                r.ws = ws; r.dialed = dialedAt = Date.now();
                 ws.onopen = () => {
-                    r.up = true; r.wait = 1000;
-                    ws.send(JSON.stringify(["REQ", "ss", { kinds: [KIND], "#t": [topic], since: Math.floor(Date.now() / 1000) - T.maxAge }]));
+                    if (r.ws !== ws) return;
+                    const first = !upCount();
+                    r.up = true; r.wait = 1000; r.asked = 0;
+                    // the network is back: the others too
+                    if (first) for (const o of relays) if (!o.up && !o.dead && lastUp) { clearTimeout(o.timer); if (!o.ws || Date.now() - o.dialed > T.brief) { drop(o); connect(o); } }
+                    r.sub = null;
+                    subscribe(r);
                     onCount(upCount());
                 };
                 ws.onmessage = (m) => {
                     let a;
+                    r.heard = Date.now(); r.asked = 0;
                     try { a = JSON.parse(m.data); } catch (e) { return; }
                     if (a[0] === "EVENT" && a[2]) onEvent(a[2], r.url);
                     else if (a[0] === "OK") {
@@ -170,16 +223,10 @@
                             }
                         } else if (/^duplicate:/i.test(why)) { /* already has it */ }
                         else if (++r.rejects >= 5) { r.dead = true; log.warn("relay " + r.url + " keeps refusing our events: " + why); ws.close(); }
-                    } else if (a[0] === "CLOSED") { r.dead = true; log.warn("relay " + r.url + " closed our subscription: " + a[2]); ws.close(); }
+                    } else if (a[0] === "CLOSED" && a[1] === r.sub) { r.dead = true; log.warn("relay " + r.url + " closed our subscription: " + a[2]); ws.close(); }
                 };
                 ws.onerror = () => { /* onclose follows */ };
-                ws.onclose = () => {
-                    const was = r.up;
-                    r.up = false; r.ws = null;
-                    for (const p of pending.values()) p.out.delete(r.url);
-                    if (was) onCount(upCount());
-                    if (!closed && !r.dead) { r.timer = setTimeout(() => connect(r), r.wait); r.wait = Math.min(Math.max(r.wait * 2, 1000), 30000); }
-                };
+                ws.onclose = () => gone(r, ws);
             }
             relays.forEach(connect);
             return {
@@ -201,7 +248,7 @@
                     }
                     let to = ready;
                     if (ready.length > 2) { turn = (turn + 1) % ready.length; to = [ready[turn], ready[(turn + 1) % ready.length]]; }
-                    for (const r of to) try { r.ws.send(s); count(r, "sent"); } catch (e) { /* closing */ }
+                    for (const r of to) try { r.ws.send(s); r.asked ||= now; count(r, "sent"); } catch (e) { /* closing */ }
                 },
                 resends: () => ({ waiting: pending.size, resent, lost, unconfirmed }),
                 limited: (ms) => Date.now() - limitedAt < ms,
@@ -210,15 +257,25 @@
                     for (const [at, what] of r.log) if (Date.now() - at <= 60000) c[what]++;
                     return Object.assign({ relay: r.url, up: r.up, dead: r.dead, benchedFor: Math.max(0, Math.round((r.pauseUntil - Date.now()) / 1000)) }, c);
                 }),
-                // network changed: reconnect everything
-                kick() {
+                // just woke up: those we lost now, not when their turn comes; the others have to show they're still there
+                woke() {
+                    if (closed) return;
+                    lastUp = Date.now();
                     for (const r of relays) {
-                        if (closed || r.dead) continue;
-                        r.wait = 0;
-                        if (r.ws) { try { r.ws.close(); } catch (e) { /* ignore */ } } else { clearTimeout(r.timer); connect(r); }
+                        if (r.dead) continue;
+                        r.wait = 1000; r.patience = T.brief;
+                        if (!r.up) { drop(r); connect(r); continue; }
+                        const ws = r.ws, at = Date.now();
+                        try { subscribe(r); } catch (e) { /* closing */ }
+                        setTimeout(() => { if (r.ws === ws && r.up && r.heard < at) { drop(r); connect(r); } }, T.probe);
                     }
                 },
-                close() { closed = true; clearInterval(retry); pending.clear(); for (const r of relays) { clearTimeout(r.timer); if (r.ws) try { r.ws.close(); } catch (e) { /* ignore */ } } },
+                // network changed: reconnect everything
+                kick() {
+                    if (closed) return;
+                    for (const r of relays) if (!r.dead) { r.wait = 1000; r.patience = T.brief; drop(r); connect(r); }
+                },
+                close() { closed = true; clearInterval(retry); clearInterval(round); pending.clear(); for (const r of relays) { clearTimeout(r.timer); if (r.ws) try { r.ws.close(); } catch (e) { /* ignore */ } } },
             };
         }
 
@@ -850,6 +907,7 @@
                 if (closed || !keys) return;
                 const now = Clock.mono(), slept = now - tickedAt > 3000;
                 tickedAt = now;
+                if (slept && pl) pl.woke();
                 // just woke up: listen for the host first, before judging them gone
                 if (slept && !hub && hubPub !== keys.kp.pub) lastHubAt = now;
                 // past the age limit an event is dropped anyway
@@ -956,6 +1014,7 @@
                 },
                 close,
                 kick: () => { if (pl) pl.kick(); },
+                woke: () => { if (pl) pl.woke(); },
                 traffic: () => {
                     const byKind = {};
                     for (const [at, k] of kinds) if (Date.now() - at <= 60000) byKind[k] = (byKind[k] || 0) + 1;
@@ -1026,7 +1085,7 @@
         sess.slot = Array.from(mac.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
         return sess.slot;
     }
-    let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lastFromServer = 0, restartAt = 0;
+    let ws = null, nl = null, retryT = null, burstT = null, retries = 0, lostAt = 0, hung = 0, lastFromServer = 0, restartAt = 0;
     // the signature this connection's welcome must carry
     let sentProof = false, expectSig = null, expectRoomSig = null;
     // the server said it's restarting with the rooms saved: retry quickly for a minute
@@ -1039,10 +1098,12 @@
         const [count, gap] = viaNostr() ? [4, 500] : [8, 150];
         burstT = setInterval(() => { send({ t: "ping", c: clockCheck() }); if (++n >= count) clearInterval(burstT); }, gap);
     }
-    // backoff with jitter
+    // quick at first, for a network that's just coming back, then slower and slower; with jitter
     function scheduleReconnect() {
+        if (!retries) lostAt = Clock.mono();
+        const away = Clock.mono() - lostAt;
         const delay = restarting() ? 300 + Math.random() * 700
-            : retries === 0 ? Math.random() * 250 : Math.min(10000, 1000 * 2 ** (retries - 1)) * (0.8 + Math.random() * 0.4);
+            : retries === 0 ? Math.random() * 250 : away < 15000 ? 150 + Math.random() * 200 : Math.min(10000, away / 5) * (0.8 + Math.random() * 0.4);
         retries++;
         clearTimeout(retryT);
         retryT = setTimeout(connect, delay);
@@ -1059,13 +1120,32 @@
         scheduleReconnect();
     }
     // no word from the server in 3 s: reconnect
+    let checkedAt = 0;
+    function askServer() {
+        if (!ws || ws.readyState !== 1) return;
+        lastFromServer = Clock.mono() - 2400;
+        send({ t: "ping", c: clockCheck() });
+    }
     setInterval(() => {
+        const slept = checkedAt && Clock.mono() - checkedAt > 2500;
+        checkedAt = Clock.mono();
+        // just woke up: the connection may have survived, so ask first
+        if (slept) { askServer(); return; }
         if (ws && ws.readyState === 1 && S.conn === "connected" && Clock.mono() - lastFromServer > 3000) reconnectNow("nothing from the server for 3 s");
     }, 500);
     function onNetworkChange() {
         if (nl && nl.kick) nl.kick();
         if (ws) reconnectNow("the network changed");
     }
+    // back in view: the page may have run on behind a dark screen, with its connections dead
+    let hiddenAt = 0;
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) { hiddenAt = Clock.mono(); return; }
+        if (!hiddenAt || Clock.mono() - hiddenAt < 2000) return;
+        hiddenAt = 0;
+        if (nl && nl.woke) nl.woke();
+        askServer();
+    });
     // not navigator.connection's change: it fires whenever the bandwidth estimate moves, as it does while streaming
     window.addEventListener("online", onNetworkChange);
 
@@ -1122,9 +1202,12 @@
         resetClock();
         sentProof = false; expectSig = null; expectRoomSig = null;
         let opened = false, hiT = null;
+        // before a sleeping phone's network is back, an attempt may hang
+        const cut = setTimeout(() => { if (!opened && ws === sock && S.conn === "reconnecting") { hung++; ws = null; try { sock.close(); } catch (e) { /* ignore */ } scheduleReconnect(); } }, hung % 3 === 2 ? 8000 : 900); // one in three has the time a slow network needs
         const olderRelease = "This server runs an older StremioSync release. Update the server or the plugin so both are the same release.";
         sock.onopen = () => {
-            opened = true;
+            opened = true; hung = 0; clearTimeout(cut);
+            if (ws !== sock) { sock.close(); return; }
             lastFromServer = Clock.mono();
             hiT = setTimeout(() => { if (ws === sock && S.session === sess) fail(olderRelease); }, 6000);
         };

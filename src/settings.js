@@ -14,10 +14,10 @@
         inviteLine: true, // a random line after the invite's link
         dock: "bars", // "bars" or "floating"
         pauseWhen: "anyone", // "anyone", "host" or "off"
-        waitFor: "off", // "everyone", "host" or "off"
+        waitFor: "everyone", // "everyone", "host" or "off"
         rememberHost: false,
         roomSize: "max", floodGuard: true,
-        maxDiff: "0", // seconds; "0" = off
+        maxDiff: "5", // seconds; "0" = off
         showGap: "always", // "always", "catchup" or "never"
         catchupAt: "0.75", // seconds
         aheadAt: "0.25", // seconds
@@ -30,11 +30,16 @@
     const movedPrefs = {};
     if (!settings.tolerances) { if (settings.catchupAt === "1") { settings.catchupAt = "0.75"; movedPrefs.catchupAt = "1"; } settings.tolerances = 1; save(); }
     if (!settings.untrusted) {
-        if (settings.maxDiff === "5") { settings.maxDiff = "0"; movedPrefs.maxDiff = "5"; }
         // the toggle before 1.3: on waited for everyone
         if (settings.waitAll === true) settings.waitFor = "everyone";
         delete settings.waitAll;
         settings.untrusted = 1; save();
+    }
+    // 1.3 to 1.4.4 had defaults for rooms with strangers; these are for people who know each other
+    if (!settings.trusted) {
+        if (settings.waitFor === "off") { settings.waitFor = "everyone"; movedPrefs.waitFor = "off"; }
+        if (settings.maxDiff === "0") { settings.maxDiff = "5"; movedPrefs.maxDiff = "0"; }
+        settings.trusted = 1; save();
     }
     if (settings.nameAuto === undefined) settings.nameAuto = true;
     if (!settings.name || (settings.nameAuto && settings.profileName)) settings.name = defaultName();
