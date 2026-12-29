@@ -313,18 +313,20 @@
     function applySeek(v, pos) {
         note("seeking your player", fmt(v.currentTime || 0), "→", fmt(pos), "(room position)");
         pending.pos = Math.max(0, pos); pending.posAt = Date.now();
-        lastSeekFix = Date.now();
+        lastSeekFix = Clock.mono();
         positionedSeq = S.rs ? S.rs.seq : null;
         if (stremioCommand("time", Math.round(Math.max(0, pos) * 1000))) return; // ms
         ourTimeWrite = true;
         try { v.currentTime = Math.max(0, pos); } catch (e) { /* ignore */ } finally { ourTimeWrite = false; }
     }
 
+    let still = null; // where the player last moved
     function enforce(fromServer) {
         const v = getVideo();
         if (!v || !S.rs || !inRoom() || !sameMedia()) return;
         currentVisit();
-        if (hostStarting() || !clockTrusted()) return;
+        if (hostStarting()) return;
+        if (!clockTrusted()) { catchupOff(); return; } // offline there's no room to catch up with
         if (betweenStreams(v) || atEnd(v)) return;
         const now = Clock.mono();
         const exp = expectedPos(now);
@@ -351,23 +353,30 @@
         }
         if (v.paused !== !!S.rs.paused) applyPlay(v, !!S.rs.paused);
         // a seek to this spot is already on its way (the player still shows where it was)
-        const seekUnderway = pending.pos !== null && Date.now() - pending.posAt < 5000 && Math.abs(pending.pos - exp) < 1;
-        const drift = seekUnderway ? 0 : posOf(v) - exp;
+        const onItsWay = pending.pos !== null && Date.now() - pending.posAt < 5000, seekUnderway = onItsWay && Math.abs(pending.pos - exp) < 1;
+        // or to another one: the room's old spot, when your skip and its last message crossed. It only looks in place
+        const leaving = onItsWay && Math.abs(pending.pos - exp) > 5 && Math.abs(posOf(v) - exp) < 1;
+        const drift = seekUnderway ? 0 : (leaving ? pending.pos : posOf(v)) - exp;
         const buffering = !v.paused && readyOf(v) < 3;
-        // in place since the room last moved: a paused player keeps its own frame, and catches up once playing
-        const bigLimit = S.rs.paused ? (carried() ? Infinity : pausedLimit(v)) : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
+        // in place since the room last moved: a paused player keeps its own frame, and catches up once playing. Too far
+        // ahead (the pause reached us late) it goes back: easing back at 0.9x would take ages
+        const bigLimit = S.rs.paused ? (!carried() ? pausedLimit(v) : drift > 0 ? aheadPaused() : maxDiffNow() ? Infinity : jumpLimit()) : positionedSeq === S.rs.seq ? Math.max(1.0, catchupAt() + 2) : 1.0;
         const base = paceNow(v, now);
+        // says it's playing but stands still: a seek may get it going, speeding up doesn't
+        const at = v.currentTime || 0;
+        if (!still || still.v !== v || v.paused || S.rs.paused || readyOf(v) < 3 || seekingOf(v) || Math.abs(at - still.at) > 0.05) still = { v, at, since: now };
+        else if (now - still.since > 5000 && now - lastSeekFix > 10000) { note("your player stands still: seeking to the room"); applySeek(v, exp); catchupOff(); return; }
         // behind only because of loading at this spot: catch up instead of seeking again
         const loadingGap = !S.rs.paused && positionedSeq === S.rs.seq && drift < 0 && -drift <= jumpLimit();
         // too far behind: the room is about to wait for us
         const roomWaitsForMe = !S.rs.paused && positionedSeq === S.rs.seq && drift < 0 && maxDiffNow() > 0 && -drift > maxDiffNow() && !((S.room && S.room.excused) || []).includes(S.you);
         if (roomWaitsForMe) { catchup(v, drift, now, base); return; }
-        if (Math.abs(drift) > bigLimit && !loadingGap && (fromServer || Date.now() - lastSeekFix > 2500) && !(buffering && !fromServer)) {
-            applySeek(v, exp);
+        if (Math.abs(drift) > bigLimit && !loadingGap && (fromServer || now - lastSeekFix > 2500) && !(buffering && !fromServer)) {
+            applySeek(v, S.rs.paused ? S.rs.pos : exp); // a pause still to come: to where it will be
             catchupOff(v);
         } else {
             if (Math.abs(drift) <= bigLimit && !seekUnderway) positionedSeq = S.rs.seq;
-            catchup(v, S.rs.paused || buffering ? 0 : drift, now, base);
+            if (S.rs.paused || !buffering) catchup(v, S.rs.paused ? 0 : drift, now, base); // loading isn't back in step
         }
         // the room's pace, unless catch-up is adjusting the speed
         const pace = paceNow(v, now);
@@ -587,6 +596,7 @@
     const expectedAt = (rs, t) => rs.paused ? (t < rs.at ? rs.pos - (rs.at - t) / 1000 * (rs.rate || 1) : rs.pos) : t <= rs.at ? rs.pos - (rs.prev > 0 ? (rs.at - t) / 1000 * rs.prev : 0) : rs.pos + (t - rs.at) / 1000 * (rs.rate || 1);
     // only a skip or a new title moves the room: until then, a player in place keeps its own frame
     const carried = () => !!(S.rs && positionedSeq === S.rs.seq);
+    const aheadPaused = () => Math.max(1.0, aheadAt());
     // how far behind a player in place may stay through pauses and plays
     const owedLimit = () => maxDiffNow() || jumpLimit();
     // a hold waits for us while we're further behind than the room allows: catch up to it

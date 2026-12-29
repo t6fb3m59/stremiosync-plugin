@@ -243,7 +243,8 @@
                 maxDiff: cleanDiff(snap.maxDiff), catchupAt: cleanCatchup(snap.catchupAt), aheadAt: cleanAhead(snap.aheadAt), excused: [],
                 size: cleanSize(snap.size) || 10000, guard: snap.guard !== false,
                 media: { key: snap.media && typeof snap.media.key === "string" ? snap.media.key : "", title: snap.media && typeof snap.media.title === "string" ? snap.media.title : "", src: cleanSrc(snap.media && snap.media.src) },
-                state: { paused: rs.paused !== false, pos: clampPos(rs.pos), at: finite(rs.at) ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: finite(rs.seq) ? rs.seq : 0, ...(rs.prev > 0 ? { prev: rs.prev } : {}) },
+                // the old host went during a wait: it ended with them, and the film was playing
+                state: { paused: rs.paused !== false && !rs.hold, pos: clampPos(rs.pos), at: finite(rs.at) && !rs.hold ? rs.at : Clock.mono(), rate: rs.rate > 0 ? rs.rate : 1, seq: (finite(rs.seq) ? rs.seq : 0) + (rs.hold ? 1 : 0), ...(rs.prev > 0 ? { prev: rs.prev } : {}) },
             };
             // a host back in a room that remembers them: paused where the members stopped, without its title once too late
             const quiet = finite(snap.savedAt) ? Date.now() - snap.savedAt : 0;
@@ -319,11 +320,13 @@
             // pause when a covered member drops out (leaving near the end counts as finishing)
             function dropout(pub, name, heard, now, dur) {
                 const covered = R.pauseWhen === "anyone" || (R.pauseWhen === "host" && pub === R.host);
-                if (!covered || (R.state.paused && !R.state.brief) || !R.media.key) return;
-                // a skip's short hold becomes a pause
-                if (R.state.brief) { R.hold = null; const { hold, brief, ...st } = R.state; R.state = st; }
+                // picking another source during a wait: still waited for
+                const coming = !R.state.brief && R.members.get(pub)?.picking;
+                if (!covered || (R.state.paused && (!R.hold || coming)) || !R.media.key) return;
                 const at = (R.changedAt || 0) <= heard ? Math.min(heard, now) : now;
                 if (dur > 0 && expected(R.state, at) >= dur - 10) return;
+                // a wait becomes a pause
+                if (R.hold) { R.hold = null; const { hold, catchup, brief, ...st } = R.state; R.state = st; dirty = true; }
                 R.state = { ...settled(R.state), pos: clampPos(expected(R.state, at)), paused: true, at: now, seq: R.state.seq + 1 };
                 emit(null, stateMsg("away", name, now, pub));
             }
@@ -336,7 +339,7 @@
                 if (arrived && !readyNow && !R.state.paused) m.driftSeq = -1;
                 if (arrived && !readyNow) holdForNewcomer(pub, m.name, now);
                 // latecomers to a hold are waited for too
-                if (R.hold && !R.hold.catchup && (covers(pub) || R.hold.presser || R.members.size <= 1) && (m.picking || w) && !m.cant && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
+                if (R.hold && !R.hold.catchup && (covers(pub) || R.hold.presser || R.members.size <= 1) && (m.picking && !R.hold.presser || w) && !m.cant && m.readySeq !== R.state.seq && !R.hold.waiting.includes(pub)) { R.hold.waiting.push(pub); dirty = true; }
                 checkHold(now);
             }
             // whose loading the room's rule waits for
@@ -373,7 +376,7 @@
             function checkHold(now) {
                 if (!R.hold) return;
                 const before = R.hold.waiting.length;
-                R.hold.waiting = R.hold.waiting.filter((id) => { const m = R.members.get(id); return !!(m && (m.inPlayer || m.picking || m.follow) && !m.cant && m.readySeq !== R.state.seq); });
+                R.hold.waiting = R.hold.waiting.filter((id) => { const m = R.members.get(id); return !!(m && (R.hold.catchup || R.hold.presser ? m.watching : m.inPlayer || m.picking || m.follow) && !m.cant && m.readySeq !== R.state.seq); });
                 if (R.hold.waiting.length !== before) dirty = true;
                 const picking = R.hold.waiting.some((id) => { const m = R.members.get(id); return !!(m && m.picking); });
                 const limit = R.hold.catchup ? Infinity : picking ? T.holdPickMax : T.holdMax;
@@ -384,11 +387,11 @@
             // "max time difference": wait for anyone too far behind
             function checkDiff(pub, name, at, now) {
                 const mem = R.members.get(pub);
-                if (!R.maxDiff || !mem || !mem.watching || !finite(mem.drift) || R.members.size <= 1) return;
+                if (!R.maxDiff || !mem || !mem.watching || mem.cant || !finite(mem.drift) || R.members.size <= 1) return;
                 const i = R.excused.indexOf(pub);
                 if (i >= 0) { if (mem.drift >= -R.maxDiff) R.excused.splice(i, 1); return; }
                 if (mem.drift >= -R.maxDiff || R.hold || R.state.paused || at - R.state.at < 1500) return;
-                const waiting = [...R.members.values()].filter((m) => m.watching && finite(m.drift) && m.drift < -R.maxDiff && !R.excused.includes(m.id))
+                const waiting = [...R.members.values()].filter((m) => m.watching && !m.cant && finite(m.drift) && m.drift < -R.maxDiff && !R.excused.includes(m.id))
                     .sort((a, b) => a.order - b.order).map((m) => m.id);
                 // a pause, scheduled like one
                 const t = now + startLead("stop");
@@ -442,7 +445,9 @@
                     if (m.v !== PROTO_V) { if (scold(pub, now)) emit(pub, { t: "error", code: "version", msg: "This room's host runs a different StremioSync release: update the plugin (both of you need the same release)" }); return; }
                     if (!mem && R.members.size >= Math.min(R.size, MAX_MEMBERS)) { if (scold(pub, now)) emit(pub, { t: "error", code: "full", msg: "This room is full" }); return; }
                     if (!mem && R.guard && pub !== self && !allow(joins, 10, 10000, now)) { if (scold(pub, now)) emit(pub, { t: "error", code: "busy", msg: "Many people joined this room just now: try again in a minute" }); return; }
-                    mem = { id: pub, name: cleanName(m.name), n: typeof m.n === "string" ? m.n.slice(0, 32) : "", order: mem ? mem.order : ++order, lastPress: mem ? mem.lastPress : "", lastSeen: now, key: mem ? mem.key : "", inPlayer: mem ? mem.inPlayer : false, paused: false, buf: false, readySeq: -1, driftSeq: -1,
+                    // back in their slot: as they were until their next status
+                    mem = { ...(mem || { order: ++order, lastPress: "", key: "", inPlayer: false, paused: false, buf: false, readySeq: -1, driftSeq: -1 }),
+                        id: pub, name: cleanName(m.name), n: typeof m.n === "string" ? m.n.slice(0, 32) : "", lastSeen: now,
                         avatar: (Number.isInteger(m.avatar) && m.avatar >= 0 && m.avatar <= 11) || m.avatar === "default" || m.avatar === "anonymous" ? m.avatar : undefined };
                     R.members.set(pub, mem);
                     emit(pub, { t: "welcome", you: pub, room: code, v: PROTO_V, srv: now });
@@ -516,7 +521,7 @@
                         if (isHost && /^(everyone|host|off)$/.test(m.wait)) {
                             R.wait = m.wait;
                             // a wait the rule no longer makes ends now
-                            if (R.hold && !R.hold.catchup && !R.hold.presser && m.wait !== "everyone") release(now);
+                            if (R.hold && !R.hold.catchup && !R.hold.presser && m.wait !== "everyone") { R.hold.waiting = R.hold.waiting.filter(covers); checkHold(now); }
                             sendRoom(now);
                         }
                         break;
@@ -576,9 +581,14 @@
                     case "bye": if (pub !== self) { R.members.delete(pub); clk.delete(pub); R.excused = R.excused.filter((e) => e !== pub); dirty = true; if (mem.watching) dropout(pub, mem.name, now, now, mem.dur); checkHold(now); sendRoom(now); } break;
                 }
             }
+            let ranAt = null;
             function tick(now) {
+                // time we didn't run ourselves (asleep) doesn't count against anyone
+                const missed = ranAt !== null && now - ranAt > 1500 ? now - ranAt : 0;
+                ranAt = now;
                 for (const [pub, m] of R.members) {
                     if (pub === self) continue;
+                    if (missed) m.lastSeen = Math.min(now, m.lastSeen + missed);
                     if (m.watching && now - m.lastSeen > T.away) { m.watching = false; dropout(pub, m.name, m.lastSeen, now, m.dur); } // crashed, frozen or offline
                     if (now - m.lastSeen > T.memberSilent) { R.members.delete(pub); clk.delete(pub); dirty = true; continue; }
                     if (m.owed) deny(pub, m, m.owed.msg, m.owed.ref, m.owed.revert, now);
@@ -622,7 +632,8 @@
         function open(sess, h, opts) {
             let closed = false, pl = null, keys = null, hub = null, hubPub = null, epoch = 0, lastHubAt = 0;
             let welcomed = false, hello = null, lastHello = 0, lastSeq = -1, up = false, joinStart = 0, upAt = 0;
-            const started = Clock.mono(), seen = new Map(), firstBy = {}; // seen: event id -> created_at, kept while it could still be accepted
+            let tickedAt = Clock.mono(), heardUsAt = 0;
+            const started = tickedAt, seen = new Map(), firstBy = {}; // seen: event id -> created_at, kept while it could still be accepted
             let staleHost = null; // since when the host's events only arrive too old
             let aheadBy = 0; // joining: how far ahead host events we couldn't check yet were dated
             // a room that remembers its host: without them nobody runs it. Others still heard tell it from our own trouble
@@ -667,6 +678,7 @@
             }
             function toHub(m) {
                 if (!hub) { publish({ k: "c", m }); return; }
+                if (Clock.mono() - tickedAt > 3000) { tick(); if (!hub) { publish({ k: "c", m }); return; } }
                 later(() => { if (hub && hub.handle(keys.kp.pub, m, Clock.mono()) === "handoff") stepDown(Clock.mono()); });
             }
             // a fresh mark each time: only what answers one of ours counts, not an old copy a relay still has
@@ -689,7 +701,7 @@
                     return;
                 }
                 // the first answer to any of our hellos (one resent before the answer came gets one too)
-                if (m.t === "welcome") { if (welcomed || !myHellos.has(m.n)) return; helloAt = myHellos.get(m.n); welcomed = true; }
+                if (m.t === "welcome") { if (welcomed || !myHellos.has(m.n)) return; helloAt = myHellos.get(m.n); welcomed = true; lastSeq = -1; }
                 else if (!welcomed && m.t !== "error") return;
                 if (m.t === "line") { takeToken(m); return; }
                 if (m.t === "state" && m.state) {
@@ -701,6 +713,7 @@
             const setLine = (ln) => { line = ln; epoch = ln.links.length; token = null; };
             function becomeHost(ln, snap, greet) {
                 hub = makeHub(keys.code, keys.kp.pub, snap || h.snapshot() || {}, hubOut, () => epoch < MAX_LINE);
+                if (hubPub && hubPub !== keys.kp.pub) marks.set(hubPub, lastCreated.get(hubPub) || 0); // they may come back
                 setLine(ln); hubPub = keys.kp.pub; lastHubAt = Clock.mono(); welcomed = false; issued = null;
                 outAt = Clock.mono(); outBeatS = null; unheardStep = 0; sentIds.clear();
                 h.resetClock(true);
@@ -708,7 +721,8 @@
                 if (greet) sayHello();
             }
             // we still head the line until whoever we named takes over; heard last at `at`
-            function stepDown(at) { hub = null; hubPub = keys.kp.pub; lastHubAt = at; welcomed = false; }
+            // `heard`: when the room last heard us, which can be long before we may take over again (we slept)
+            function stepDown(at, heard = at) { hub = null; hubPub = keys.kp.pub; lastHubAt = at; heardUsAt = heard; welcomed = false; }
             function take(ln, greet) {
                 if (hubPub && hubPub !== headOf(ln)) marks.set(hubPub, lastCreated.get(hubPub) || 0);
                 if (hub) log.info("another member is hosting the room now");
@@ -728,7 +742,7 @@
                     return;
                 }
             }
-            const quiet = (pub) => pub === keys.kp.pub ? !hub && Clock.mono() - lastHubAt >= T.hostSilent : !(Clock.mono() - (heardAt.get(pub) || -Infinity) < T.hostSilent);
+            const quiet = (pub) => pub === keys.kp.pub ? !hub && Clock.mono() - heardUsAt >= T.hostSilent : !(Clock.mono() - (heardAt.get(pub) || -Infinity) < T.hostSilent);
             // a "line" link counts only once whoever signed it has gone quiet, and never in a room that remembers its host
             const lineOk = (l) => !h.remembersHost() && quiet(l.by);
             // whether a host's line beats ours; alive: its host just showed it's there
@@ -774,6 +788,7 @@
             async function onEvent(ev, via) {
                 if (closed || !keys || !ev || ev.pubkey === keys.kp.pub || seen.has(ev.id)) return;
                 if (ev.kind !== KIND) return;
+                if (hub && Clock.mono() - tickedAt > 3000) tick(); // just woke up: still the host?
                 // opening it is cheap and stops anyone without the code before the costly signature check
                 let p;
                 try { p = unseal(keys.key, ev.content); } catch (e) { return; }
@@ -833,7 +848,10 @@
             }
             function tick() {
                 if (closed || !keys) return;
-                const now = Clock.mono();
+                const now = Clock.mono(), slept = now - tickedAt > 3000;
+                tickedAt = now;
+                // just woke up: listen for the host first, before judging them gone
+                if (slept && !hub && hubPub !== keys.kp.pub) lastHubAt = now;
                 // past the age limit an event is dropped anyway
                 const oldest = Math.floor(Date.now() / 1000) - T.maxAge - 1;
                 for (const [id, c] of seen) if (c < oldest) seen.delete(id);
@@ -841,7 +859,7 @@
                 if (hub) {
                     const next = hub.line();
                     // nobody has heard us for a while, so whoever is next in line takes over
-                    if (now - outAt > T.hostSilent && next.length && !hub.remembers()) { log.info("nobody has heard us for a while: whoever is next in line takes over"); stepDown(outAt); return; }
+                    if (now - outAt > T.hostSilent && next.length && !hub.remembers()) { log.info("nobody has heard us for a while: whoever is next in line takes over"); stepDown(slept ? now : outAt, outAt); return; }
                     // in a room that remembers its host, the members stopped at our last beat plus their patience, and do the same 5 minutes on
                     if (now - outAt > T.hostSilent && hub.remembers() && (unheardStep || next.length)) {
                         const spot = (outBeatS === null ? outAt : outBeatS) + T.hostSilent, drop = now - spot > T.hostGone;
@@ -1269,7 +1287,7 @@
             case "room": takeRoom(m); break;
             case "state": {
                 // the room went on during our catch-up: keep catching up from here
-                const wentOn = !!(S.rs && S.rs.catchup && (S.rs.waiting || []).includes(S.you) && !m.state.paused && (m.action === "resume" || m.action === "play"));
+                const wentOn = !!(S.rs && S.rs.catchup && rdySent !== S.rs.seq && (S.rs.waiting || []).includes(S.you) && !m.state.paused && (m.action === "resume" || m.action === "play"));
                 // a pause, play, hold or resync leaves the room where it was: whoever was in place stays so
                 const keep = !!(carried() && m.action !== "media" && m.action !== "seek" && Math.abs(m.state.pos - expectedAt(S.rs, m.state.at)) < 0.5);
                 // a skip's hold, still so when the same state comes again (a resync)

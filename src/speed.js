@@ -101,7 +101,7 @@
         note("your", type, "at", fmt(pos), "→ sent to the room", isHost() ? "(as host)" : "");
         sendPress({ t: type, pos, at: now, rate });
         // a pause is scheduled by the room: we play on until it comes
-        if (type === "pause" && !roomPaused && !startToCome) {
+        if (type === "pause" && !roomPaused && !startToCome && S.conn === "connected") {
             const seq = S.rs && S.rs.seq;
             note("playing on until the room's pause, to stop together");
             setTimeout(() => {
@@ -116,7 +116,7 @@
         S.rs = { paused: type === "pause" ? true : type === "play" ? false : roomPaused, pos, at: now, rate, seq: (S.rs && S.rs.seq) || 0 };
         const others = ((S.room && S.room.members) || []).some((m) => m.id !== S.you);
         // a play starts at the room's scheduled moment: wait for it
-        if (type === "play") { S.rs.paused = true; S.rs.starting = true; note("waiting for the room's start, to start together"); }
+        if (type === "play" && S.conn === "connected") { S.rs.paused = true; S.rs.starting = true; note("waiting for the room's start, to start together"); }
         // a skip holds until all have loaded (alone: until you have); in a room that doesn't wait, only briefly
         if (type === "seek" && !roomPaused) { S.rs.paused = true; S.rs.hold = true; S.rs.skip = true; if (roomWait() === "off" && others) S.rs.brief = true; }
         if (!o.viaStremio) enforce(false);
@@ -131,7 +131,7 @@
         if (!v || !S.rs || !sameMedia() || !clockTrusted() || betweenStreams(v) || atEnd(v) || !!v.paused !== roomPaused || noticeVideo(v) === true) return false;
         const off = posOf(v) - expectedPos(now);
         // since the room last moved: behind by what it allows, we catch up; ahead, we ease back (further ahead is seeked once playing)
-        if (Math.abs(off) > 1.0 && !(carried() && (off < 0 ? -off <= owedLimit() : off <= Math.max(1.0, catchupAt() + 2)))) return false;
+        if (Math.abs(off) > 1.0 && !(carried() && (off < 0 ? -off <= owedLimit() : off <= (roomPaused ? aheadPaused() : Math.max(1.0, catchupAt() + 2))))) return false;
         return !seekingOf(v) && readyOf(v) >= 3;
     }
 
@@ -269,8 +269,8 @@
         syncWaitCard();
         if (!pace) paintPace();
         // status every second (2 s on Nostr), with a clock check
-        if (now - lastStatus >= (viaNostr() ? 2000 : 1000)) {
-            lastStatus = now;
+        if (rt - lastStatus >= (viaNostr() ? 2000 : 1000)) {
+            lastStatus = rt;
             const hosting = !!(nl && nl.hosting());
             send({
                 t: "status", key, inPlayer: !!key && notice !== true, paused: v ? !!v.paused : true,

@@ -1,11 +1,20 @@
     // --- room clock (clock:begin)
     // NTP-style offset on a monotonic clock, filtered and slewed
     const Clock = (function () {
-        const mono = () => performance.timeOrigin + performance.now();
+        // performance.now() stands still while a phone sleeps, and the room doesn't: the wall clock says for how long.
+        // Elsewhere a leap of the wall clock is just someone setting it
+        const sleeps = () => typeof window !== "undefined" && !!window.StremioEnhancedAPI && window.StremioEnhancedAPI.platform === "android";
+        let slept = 0, lag = null;
+        const mono = () => {
+            const p = performance.now(), l = Date.now() - p;
+            if (lag !== null && l - lag > 300 && sleeps()) slept += l - lag;
+            lag = l;
+            return performance.timeOrigin + p + slept;
+        };
         const WINDOW = 64, RECENT = 16, SLEW = 0.005, STEP_MS = 50, SKEW_SPAN_MS = 20000, MAX_SKEW = 500e-6;
         const median = (a) => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
         function create() {
-            let samples = [], offset = 0, ready = false, lastSlew = 0, target = 0;
+            let samples = [], offset = 0, ready = false, lastSlew = 0, target = 0, odd = 0;
             function stats() {
                 const recent = samples.slice(-RECENT);
                 const minDelay = Math.min(...recent.map((x) => x.delay));
@@ -41,13 +50,17 @@
                     if (![t0, t1, t2, t3].every(Number.isFinite) || t2 < t1) return false;
                     const delay = (t3 - t0) - (t2 - t1);
                     if (delay < 0 || delay > 10000) return false;
-                    samples.push({ t: t3, off: ((t1 - t0) + (t2 - t3)) / 2, delay });
+                    const off = ((t1 - t0) + (t2 - t3)) / 2;
+                    // a reading is off by half its delay at most: beyond that, twice in a row, one of the clocks jumped
+                    if (ready && Math.abs(off - offset) > (delay + stats().minDelay) / 2 + 100) { if (++odd < 2) return false; samples = []; ready = false; }
+                    odd = 0;
+                    samples.push({ t: t3, off, delay });
                     if (samples.length > WINDOW) samples.shift();
                     update(t3);
                     return true;
                 },
                 update,
-                reset() { samples = []; ready = false; offset = 0; },
+                reset() { samples = []; ready = false; offset = 0; odd = 0; },
                 get offset() { return offset; },
                 get ready() { return ready; },
                 toRoom: (t) => t + offset,
