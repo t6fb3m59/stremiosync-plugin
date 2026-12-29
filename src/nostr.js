@@ -1119,8 +1119,9 @@
         retries = 0;
         scheduleReconnect();
     }
-    // no word from the server in 3 s: reconnect
-    let checkedAt = 0;
+    // no word from the server in 3 s: reconnect. On the way back in it's half that, or longer where opening took long:
+    // a network that's only half there opens connections and then loses them
+    let checkedAt = 0, greeting = false, backIn = 1500, mute = 0;
     function askServer() {
         if (!ws || ws.readyState !== 1) return;
         lastFromServer = Clock.mono() - 2400;
@@ -1131,7 +1132,8 @@
         checkedAt = Clock.mono();
         // just woke up: the connection may have survived, so ask first
         if (slept) { askServer(); return; }
-        if (ws && ws.readyState === 1 && S.conn === "connected" && Clock.mono() - lastFromServer > 3000) reconnectNow("nothing from the server for 3 s");
+        const silent = Clock.mono() - lastFromServer;
+        if (ws && ws.readyState === 1 && (S.conn === "connected" ? silent > 3000 : S.conn === "reconnecting" && !greeting && silent > backIn)) reconnectNow("nothing from the server");
     }, 500);
     function onNetworkChange() {
         if (nl && nl.kick) nl.kick();
@@ -1201,7 +1203,9 @@
         ws = sock;
         resetClock();
         sentProof = false; expectSig = null; expectRoomSig = null;
-        let opened = false, hiT = null;
+        let opened = false, hiT = null, hushT = null;
+        const dialed = Clock.mono();
+        greeting = false;
         // before a sleeping phone's network is back, an attempt may hang
         const cut = setTimeout(() => { if (!opened && ws === sock && S.conn === "reconnecting") { hung++; ws = null; try { sock.close(); } catch (e) { /* ignore */ } scheduleReconnect(); } }, hung % 3 === 2 ? 8000 : 900); // one in three has the time a slow network needs
         const olderRelease = "This server runs an older StremioSync release. Update the server or the plugin so both are the same release.";
@@ -1209,7 +1213,11 @@
             opened = true; hung = 0; clearTimeout(cut);
             if (ws !== sock) { sock.close(); return; }
             lastFromServer = Clock.mono();
-            hiT = setTimeout(() => { if (ws === sock && S.session === sess) fail(olderRelease); }, 6000);
+            const took = lastFromServer - dialed;
+            backIn = Math.max(1500, 3 * took);
+            // the server speaks first, so a dead connection shows sooner than that. After six of them, a slow server gets its time
+            hushT = setTimeout(() => { if (ws === sock && S.conn === "reconnecting") { mute++; reconnectNow("the server says nothing"); } }, mute < 6 ? Math.max(500, 3 * took) : backIn);
+            hiT = setTimeout(() => { if (ws === sock && S.session === sess && S.conn !== "reconnecting") fail(olderRelease); }, 6000);
         };
         // the server speaks first: its release, and what a password proof needs
         async function greet(hi) {
@@ -1238,8 +1246,10 @@
         sock.onmessage = (ev) => {
             if (ws !== sock) return;
             lastFromServer = Clock.mono();
+            clearTimeout(hushT); mute = 0;
             let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-            if (m.t === "hi") { greet(m); return; }
+            // working out a password's keys can take a slow phone seconds
+            if (m.t === "hi") { greeting = true; greet(m).finally(() => { if (ws === sock) { greeting = false; lastFromServer = Clock.mono(); } }); return; }
             onMsg(m);
         };
         sock.onerror = () => { /* onclose follows */ };
